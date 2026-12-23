@@ -220,6 +220,10 @@ docs/PITCH.md        v1 scope
 docs/SMOKE.md        manual smoke test
 ```
 
+- [AGENTS.md](AGENTS.md) — règles de développement et de test
+- [ROADMAP.md](ROADMAP.md) — lots et critères d'acceptation
+- [docs/AUDIT-P0.md](docs/AUDIT-P0.md) — inventaire du SDK et contrôles de référence
+
 ## About
 
 Built with Claude Code agents running in Kandev.
