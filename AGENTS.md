@@ -23,10 +23,12 @@ export GOPROXY=off GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOENV=off
 export GOCACHE="$w/gocache-tg"
 
 cd "$w/plugin"
-make check-format vet test-backend verify-package-host
+make check-tidy check-format vet test-backend verify-package-host
 npm run test:ui
 make test-package-verifier test-release-version
 ```
+
+`check-tidy` reproduit hors ligne le contrôle `go mod tidy` de la CI. `make audit-recipes` (`npm audit`) requiert un accès réseau.
 
 Pour un essai avant commit, copier dans l'extraction les seuls fichiers modifiés du lot. Si le profil empêche les sockets de boucle locale nécessaires à `test-backend`, exécuter les autres cibles séparément et utiliser le contrôleur Go Backend administré pour le SHA exact via `qa_go_status`. Vérifier l'état final du reçu, le SHA testé, le SHA du SDK, l'image et le résultat. Comparer les noms des tests et les échecs ou tests ignorés avec le reçu de référence dans le même environnement.
 
