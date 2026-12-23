@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -12,6 +11,8 @@ import (
 
 	"github.com/kandev/kandev/pkg/pluginsdk"
 )
+
+const topologyPageSize = 100
 
 const defaultTimezone = "Europe/Amsterdam"
 
@@ -22,7 +23,7 @@ type quietHours struct {
 	loc        *time.Location
 }
 
-var errQuietHours = errors.New("quiet_hours: use HH:MM-HH:MM, for example 22:00-07:00")
+var errQuietHours = errors.New("quiet_hours: utilisez HH:MM-HH:MM, par exemple 22:00-07:00")
 
 // parseQuietHours reads "HH:MM-HH:MM" in timezone; an empty value is off.
 func parseQuietHours(value, timezone string) (*quietHours, error) {
@@ -31,7 +32,7 @@ func parseQuietHours(value, timezone string) (*quietHours, error) {
 	}
 	loc, err := time.LoadLocation(timezone)
 	if err != nil {
-		return nil, fmt.Errorf("timezone: %q is not an IANA timezone such as Europe/Amsterdam", timezone)
+		return nil, errors.New("timezone: choisissez un fuseau IANA comme Europe/Amsterdam")
 	}
 	if value == "" {
 		return nil, nil

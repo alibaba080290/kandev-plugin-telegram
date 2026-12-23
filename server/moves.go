@@ -129,7 +129,7 @@ func (b *bot) columnAlert(ctx context.Context, c stepChange, previous string) (a
 		title = untitledTask
 	}
 	names := b.stepNames(ctx, c.WorkflowID, c.FromWorkflowID)
-	detail := columnName(names, previous) + " to " + columnName(names, c.StepID)
+	detail := columnName(names, previous) + " vers " + columnName(names, c.StepID)
 	return alert{Kind: alertMoved, TaskID: c.TaskID, TaskTitle: title, Detail: detail, WorkflowID: c.WorkflowID}, true, nil
 }
 
@@ -171,7 +171,7 @@ func columnName(names map[string]string, stepID string) string {
 	if name := names[stepID]; name != "" {
 		return name
 	}
-	return "another column"
+	return "une autre colonne"
 }
 
 // taskStepLog is each task's last seen column, oldest first, capped.

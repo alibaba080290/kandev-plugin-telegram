@@ -11,40 +11,45 @@ func TestLoadConfig_Defaults(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, cfg.BotToken)
 	require.Empty(t, cfg.AllowedUserIDs)
-	require.False(t, cfg.StartAgent)
 	require.True(t, cfg.AlertInteractions)
 	require.True(t, cfg.AlertCompleted)
 	require.True(t, cfg.AlertFailed)
 	require.False(t, cfg.AlertReview)
 	require.False(t, cfg.AlertColumnMoves)
-	require.ElementsMatch(t, []string{"bot_token", "kandev_url"}, cfg.missingSettings())
+	require.ElementsMatch(t, []string{"bot_token"}, cfg.missingSettings())
 }
 
 func TestLoadConfig_AllFields(t *testing.T) {
 	cfg, err := loadConfig(map[string]any{
-		"bot_token":            " 123:abc ",
-		"allowed_user_ids":     " 42, 7 ,,1001 ",
-		"kandev_url":           "https://kandev.tail.ts.net:38429/",
-		"triage_agent_profile": "profile-1",
-		"start_agent":          true,
-		"alert_interactions":   false,
-		"alert_completed":      false,
-		"alert_failed":         false,
-		"alert_review":         true,
-		"alert_column_moves":   true,
+		"bot_token":          " 123:abc ",
+		"allowed_user_ids":   " 42, 7 ,,1001 ",
+		"kandev_url":         "https://kandev.tail.ts.net:38429/",
+		"alert_interactions": false,
+		"alert_completed":    false,
+		"alert_failed":       false,
+		"alert_review":       true,
+		"alert_column_moves": true,
 	})
 	require.NoError(t, err)
 	require.Equal(t, "123:abc", cfg.BotToken)
 	require.Equal(t, []int64{42, 7, 1001}, cfg.AllowedUserIDs)
 	require.Equal(t, "https://kandev.tail.ts.net:38429", cfg.KandevURL)
-	require.Equal(t, "profile-1", cfg.TriageAgentProfile)
-	require.True(t, cfg.StartAgent)
 	require.False(t, cfg.AlertInteractions)
 	require.False(t, cfg.AlertCompleted)
 	require.False(t, cfg.AlertFailed)
 	require.True(t, cfg.AlertReview)
 	require.True(t, cfg.AlertColumnMoves)
 	require.Empty(t, cfg.missingSettings())
+}
+
+func TestLoadConfig_IgnoresLegacyTriageSettings(t *testing.T) {
+	baseline, err := loadConfig(map[string]any{"kandev_url": "https://kandev.example"})
+	require.NoError(t, err)
+	migrated, err := loadConfig(map[string]any{
+		"kandev_url": "https://kandev.example", "triage_agent_profile": "obsolete", "start_agent": true,
+	})
+	require.NoError(t, err)
+	require.Equal(t, baseline, migrated)
 }
 
 func TestLoadConfig_DeduplicatesUserIDs(t *testing.T) {
@@ -67,7 +72,7 @@ func TestLoadConfig_UserIDErrorsNameThePositionNotTheValue(t *testing.T) {
 	botID, secret := "123456789", "AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw"
 	_, err := loadConfig(map[string]any{"allowed_user_ids": "42, " + botID + ":" + secret})
 	require.Error(t, err)
-	require.Equal(t, "allowed_user_ids: entry 2 is not a numeric Telegram user id", err.Error())
+	require.Equal(t, "allowed_user_ids: l’entrée 2 doit être un identifiant Telegram numérique", err.Error())
 	for _, part := range []string{botID, secret, secret[:5]} {
 		require.NotContains(t, err.Error(), part)
 	}
@@ -97,11 +102,11 @@ func TestLoadConfig_RejectsKandevURLWithCredentialsQueryOrFragment(t *testing.T)
 
 func TestLoadConfig_KandevURLErrorsNeverEchoTheValue(t *testing.T) {
 	cases := map[string]string{
-		"ftp://alice:hunter2@kandev.example":          "http or https",
-		"https://alice:hunter2@kandev.example":        "user name or password",
-		"https://kandev.example/?alice=hunter2":       "query string",
+		"ftp://alice:hunter2@kandev.example":          "http ou https",
+		"https://alice:hunter2@kandev.example":        "nom d’utilisateur et le mot de passe",
+		"https://kandev.example/?alice=hunter2":       "paramètres de requête",
 		"https://kandev.example/#alice-hunter2":       "fragment",
-		"https://alice:hunter2@kandev.example/?x=1#y": "user name or password",
+		"https://alice:hunter2@kandev.example/?x=1#y": "nom d’utilisateur et le mot de passe",
 	}
 	for raw, want := range cases {
 		_, err := loadConfig(map[string]any{"kandev_url": raw})

@@ -6,8 +6,7 @@
 // the backend through the plugin's authenticated `status` and `test` webhooks.
 
 const SETTING_LABELS = {
-  bot_token: "Bot token",
-  kandev_url: "kandev URL",
+  bot_token: "Jeton du bot",
 };
 
 async function readJSON(response) {
@@ -34,54 +33,54 @@ export async function runTest(host) {
     const response = await host.api.fetch("/webhooks/test", { method: "POST" });
     const body = await readJSON(response);
     if (response.ok && body.ok) {
-      const users = body.sent === 1 ? "1 user" : `${body.sent} users`;
-      host.toast.success(`Test message sent to ${users}.`);
+      const users = body.sent === 1 ? "1 utilisateur" : `${body.sent} utilisateurs`;
+      host.toast.success(`Message de test envoyé à ${users}.`);
     } else {
       host.toast.error(body.error || `HTTP ${response.status}`);
     }
-  } catch (err) {
-    host.toast.error(err instanceof Error ? err.message : String(err));
+  } catch {
+    host.toast.error("Impossible de joindre le plugin Telegram.");
   }
 }
 
 function formatTime(iso) {
-  if (!iso) return "Never";
+  if (!iso) return "Jamais";
   const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? iso : date.toLocaleString();
+  return Number.isNaN(date.getTime()) ? iso : date.toLocaleString("fr-FR");
 }
 
 function statusBadge(h, ui, data) {
-  if (!data.configured) return h(ui.Badge, { variant: "secondary" }, "Not configured");
-  if (data.running && data.connected) return h(ui.Badge, null, "Connected");
-  return h(ui.Badge, { variant: "destructive" }, "Not connected");
+  if (!data.configured) return h(ui.Badge, { variant: "secondary" }, "Configuration requise");
+  if (data.running && data.connected) return h(ui.Badge, null, "Connecté");
+  return h(ui.Badge, { variant: "destructive" }, "Déconnecté");
 }
 
 function detailRows(h, data) {
   const rows = [];
   const line = (text) => h("p", { className: "text-sm text-muted-foreground" }, text);
-  if (data.username) rows.push(line(`Bot: @${data.username}`));
-  if (typeof data.allowed_users === "number") rows.push(line(`Allowed users: ${data.allowed_users}`));
-  if (data.configured) rows.push(line(`Last update: ${formatTime(data.last_update_at)}`));
+  if (data.username) rows.push(line(`Bot : @${data.username}`));
+  if (typeof data.allowed_users === "number") rows.push(line(`Utilisateurs autorisés : ${data.allowed_users}`));
+  if (data.configured) rows.push(line(`Dernière mise à jour : ${formatTime(data.last_update_at)}`));
   if (data.missing && data.missing.length > 0) {
     const names = data.missing.map((key) => SETTING_LABELS[key] || key).join(", ");
-    rows.push(line(`Missing settings: ${names}`));
+    rows.push(line(`Paramètres manquants : ${names}`));
   }
-  if (data.config_error) rows.push(line(`Settings error: ${data.config_error}`));
-  for (const warning of data.warnings || []) rows.push(line(`Warning: ${warning}`));
-  if (data.last_error) rows.push(line(`Last error: ${data.last_error}`));
-  if (data.alert_error) rows.push(line(`Last refused alert: ${data.alert_error}`));
+  if (data.config_error) rows.push(line(`Erreur de configuration : ${data.config_error}`));
+  for (const warning of data.warnings || []) rows.push(line(`Avertissement : ${warning}`));
+  if (data.last_error) rows.push(line(`Dernière erreur : ${data.last_error}`));
+  if (data.alert_error) rows.push(line(`Dernier incident de notification : ${data.alert_error}`));
   return rows;
 }
 
 function cardBody(h, ui, state) {
   if (state.phase === "loading") {
-    return h("div", { className: "flex items-center gap-2 text-sm text-muted-foreground" }, h(ui.Spinner, null), "Loading status");
+    return h("div", { className: "flex items-center gap-2 text-sm text-muted-foreground" }, h(ui.Spinner, null), "Chargement de l’état du bot");
   }
   if (state.phase === "error") {
     return h(
       ui.Alert,
       { variant: "destructive" },
-      h(ui.AlertTitle, null, "Could not load the bot status"),
+      h(ui.AlertTitle, null, "Impossible de charger l’état du bot"),
       h(ui.AlertDescription, null, state.message),
     );
   }
@@ -99,15 +98,15 @@ export function renderStatusCard(host, state, { onRefresh, onTest, testing }) {
     h(
       ui.CardHeader,
       null,
-      h(ui.CardTitle, null, "Telegram bot"),
-      h(ui.CardDescription, null, "Connection status, and a test message to the allowed users."),
+      h(ui.CardTitle, null, "Bot Telegram"),
+      h(ui.CardDescription, null, "Vérifiez la connexion et envoyez un message de test aux utilisateurs autorisés."),
     ),
     h(ui.CardContent, null, cardBody(h, ui, state)),
     h(
       ui.CardFooter,
       { className: "flex gap-2" },
-      h(ui.Button, { type: "button", onClick: onTest, disabled: !canTest }, testing ? "Sending..." : "Send test message"),
-      h(ui.Button, { type: "button", variant: "outline", onClick: onRefresh, disabled: state.phase === "loading" }, "Refresh"),
+      h(ui.Button, { type: "button", onClick: onTest, disabled: !canTest }, testing ? "Envoi en cours…" : "Envoyer un message de test"),
+      h(ui.Button, { type: "button", variant: "outline", onClick: onRefresh, disabled: state.phase === "loading" }, "Actualiser"),
     ),
   );
 }

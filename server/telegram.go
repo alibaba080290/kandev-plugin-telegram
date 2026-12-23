@@ -63,6 +63,21 @@ type tgMessage struct {
 	Date           int64      `json:"date"`
 	Text           string     `json:"text,omitempty"`
 	ReplyToMessage *tgMessage `json:"reply_to_message,omitempty"`
+	ReplyMarkup    struct {
+		InlineKeyboard [][]tgInlineButton `json:"inline_keyboard"`
+	} `json:"reply_markup"`
+}
+
+// Telegram can deliver callback data that does not match the message's buttons.
+func (m *tgMessage) hasCallback(data string) bool {
+	for _, row := range m.ReplyMarkup.InlineKeyboard {
+		for _, button := range row {
+			if button.CallbackData == data {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 type tgUpdate struct {
@@ -91,8 +106,6 @@ type telegramClient interface {
 	GetUpdates(ctx context.Context, offset int64, timeoutSeconds int) ([]tgUpdate, error)
 	// SendMessage sends plain text; replyTo of 0 means not a reply.
 	SendMessage(ctx context.Context, chatID int64, msg outMessage, replyTo int64) error
-	// SetReaction puts one emoji reaction on a message.
-	SetReaction(ctx context.Context, chatID, messageID int64, emoji string) error
 	// AnswerCallback acknowledges a button press with a short notice.
 	AnswerCallback(ctx context.Context, callbackID, text string) error
 	// SetCommands replaces the bot's command menu.
@@ -114,6 +127,27 @@ func (e *telegramAPIError) Error() string {
 	return fmt.Sprintf("telegram %s: %d %s", e.Method, e.Code, e.Description)
 }
 
+// telegramNotice describes failures for the settings card without echoing
+// a remote description, which can include a URL or a recipient identifier.
+func telegramNotice(err error) string {
+	var apiErr *telegramAPIError
+	if !errors.As(err, &apiErr) {
+		return "Impossible de joindre Telegram."
+	}
+	switch apiErr.Code {
+	case 401:
+		return "Jeton refusé par Telegram (401)."
+	case 403:
+		return "Telegram refuse l’envoi (403). Vérifiez que le destinataire a démarré le bot."
+	case 409:
+		return "Conflit de connexion Telegram (409). Vérifiez qu’un seul poller utilise ce bot."
+	case 429:
+		return "Telegram limite temporairement les requêtes (429)."
+	default:
+		return fmt.Sprintf("Telegram a refusé la requête (%d).", apiErr.Code)
+	}
+}
+
 func isUnauthorized(err error) bool {
 	var apiErr *telegramAPIError
 	return errors.As(err, &apiErr) && apiErr.Code == http.StatusUnauthorized
@@ -129,11 +163,6 @@ func isPermanent(err error) bool {
 func isBadRequest(err error) bool {
 	var apiErr *telegramAPIError
 	return errors.As(err, &apiErr) && apiErr.Code == http.StatusBadRequest
-}
-
-func isForbidden(err error) bool {
-	var apiErr *telegramAPIError
-	return errors.As(err, &apiErr) && apiErr.Code == http.StatusForbidden
 }
 
 // httpTelegram talks to the Bot API over plain net/http.
@@ -187,7 +216,7 @@ type tgSendMessage struct {
 func (c *httpTelegram) SendMessage(ctx context.Context, chatID int64, msg outMessage, replyTo int64) error {
 	req := tgSendMessage{
 		ChatID:             chatID,
-		Text:               msg.Text,
+		Text:               capMessage(msg.Text),
 		LinkPreviewOptions: map[string]any{"is_disabled": true},
 	}
 	if replyTo != 0 {
@@ -224,15 +253,6 @@ func (c *httpTelegram) AnswerCallback(ctx context.Context, callbackID, text stri
 
 func (c *httpTelegram) SetCommands(ctx context.Context, commands []tgBotCommand) error {
 	return c.call(ctx, "setMyCommands", map[string]any{"commands": commands}, nil, sendRequestTimeout)
-}
-
-func (c *httpTelegram) SetReaction(ctx context.Context, chatID, messageID int64, emoji string) error {
-	req := map[string]any{
-		"chat_id":    chatID,
-		"message_id": messageID,
-		"reaction":   []map[string]string{{"type": "emoji", "emoji": emoji}},
-	}
-	return c.call(ctx, "setMessageReaction", req, nil, sendRequestTimeout)
 }
 
 // call performs one Bot API method, retrying once after a 429 retry_after.

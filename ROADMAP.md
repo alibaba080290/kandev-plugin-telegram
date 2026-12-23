@@ -6,6 +6,7 @@ Tous les lots utilisent les [contrôles hors ligne](AGENTS.md#contrôles-hors-li
 
 ## TG-P0 · Cadrage documentaire
 
+- **État** — Intégré par la PR #1 dans `5e22b55`.
 - **Objectif** — Établir les règles de travail, la feuille de route et l'inventaire du SDK épinglé à partir du fork v0.1.6.
 - **Dépendances** — Checkout exact du SDK et cache Go administrés. Le contrôleur Go Backend fournit un reçu pour les tests qui utilisent des sockets de boucle locale.
 - **Critères d'acceptation** — [AGENTS.md](AGENTS.md), cette feuille de route et [docs/AUDIT-P0.md](docs/AUDIT-P0.md) sont en français. L'audit cite les sources, identifie les API disponibles et précise les points non vérifiés. Le diff est documentaire et les trois documents sont exempts de données réelles.
@@ -13,6 +14,7 @@ Tous les lots utilisent les [contrôles hors ligne](AGENTS.md#contrôles-hors-li
 
 ## TG-V2a · Consultation des tâches en français
 
+- **État** — En cours.
 - **Objectif** — Consulter les tâches et gérer les notifications depuis Telegram.
 - **Dépendances** — TG-P0 intégré. Préparer le bot et le Kandev de test avant la recette.
 - **Critères d'acceptation** — Supprimer le bouton Done et la commande `/new`. Refuser les anciens callbacks `d:`. Retirer `api_write: [tasks]` du manifeste. Enrichir `/status` et `/task` en français. Présenter les actions Ouvrir, Actualiser et Muter. Réserver commandes et callbacks aux chats privés et aux utilisateurs autorisés. Florent reste responsable du passage en Done.

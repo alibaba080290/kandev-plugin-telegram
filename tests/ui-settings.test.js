@@ -95,26 +95,26 @@ test("loading state shows a spinner", async () => {
   const { mod } = await loadPlugin();
   const tree = mod.renderStatusCard(makeHost().host, { phase: "loading" }, noop);
   assert.equal(findAll(tree, (n) => n.type === "Spinner").length, 1);
-  assert.match(textOf(tree), /Loading status/);
+  assert.match(textOf(tree), /Chargement de l’état du bot/);
 });
 
 test("error state explains the failure and keeps Refresh", async () => {
   const { mod } = await loadPlugin();
   const tree = mod.renderStatusCard(makeHost().host, { phase: "error", message: "HTTP 500" }, noop);
   assert.equal(findAll(tree, (n) => n.type === "Alert").length, 1);
-  assert.match(textOf(tree), /Could not load the bot status/);
+  assert.match(textOf(tree), /Impossible de charger l’état du bot/);
   assert.match(textOf(tree), /HTTP 500/);
-  buttonByText(tree, "Refresh");
+  buttonByText(tree, "Actualiser");
 });
 
 test("not configured state lists missing settings and disables Test", async () => {
   const { mod } = await loadPlugin();
-  const data = { configured: false, missing: ["bot_token", "kandev_url"], running: false, connected: false };
+  const data = { configured: false, missing: ["bot_token"], running: false, connected: false };
   const tree = mod.renderStatusCard(makeHost().host, { phase: "ready", data }, noop);
   const badge = findAll(tree, (n) => n.type === "Badge")[0];
-  assert.equal(textOf(badge), "Not configured");
-  assert.match(textOf(tree), /Missing settings: Bot token, kandev URL/);
-  assert.equal(buttonByText(tree, "Send test message").props.disabled, true);
+  assert.equal(textOf(badge), "Configuration requise");
+  assert.match(textOf(tree), /Paramètres manquants : Jeton du bot/);
+  assert.equal(buttonByText(tree, "Envoyer un message de test").props.disabled, true);
 });
 
 test("connected state shows bot, users and last update", async () => {
@@ -130,37 +130,37 @@ test("connected state shows bot, users and last update", async () => {
     last_error: "",
   };
   const tree = mod.renderStatusCard(makeHost().host, { phase: "ready", data }, noop);
-  assert.equal(textOf(findAll(tree, (n) => n.type === "Badge")[0]), "Connected");
+  assert.equal(textOf(findAll(tree, (n) => n.type === "Badge")[0]), "Connecté");
   const text = textOf(tree);
   assert.match(text, /@kandev_bot/);
-  assert.match(text, /Allowed users: 2/);
-  assert.match(text, /Last update: Never/);
-  assert.equal(buttonByText(tree, "Send test message").props.disabled, false);
+  assert.match(text, /Utilisateurs autorisés : 2/);
+  assert.match(text, /Dernière mise à jour : Jamais/);
+  assert.equal(buttonByText(tree, "Envoyer un message de test").props.disabled, false);
   assert.doesNotMatch(text, /—/);
 });
 
 test("a stale connected flag is not shown as connected when the bot is not running", async () => {
   const { mod } = await loadPlugin();
-  const data = { configured: true, missing: [], running: false, connected: true, last_error: "telegram getMe: 401 Unauthorized" };
+  const data = { configured: true, missing: [], running: false, connected: true, last_error: "Jeton refusé par Telegram" };
   const tree = mod.renderStatusCard(makeHost().host, { phase: "ready", data }, noop);
-  assert.equal(textOf(findAll(tree, (n) => n.type === "Badge")[0]), "Not connected");
-  assert.match(textOf(tree), /Last error: telegram getMe: 401 Unauthorized/);
+  assert.equal(textOf(findAll(tree, (n) => n.type === "Badge")[0]), "Déconnecté");
+  assert.match(textOf(tree), /Dernière erreur : Jeton refusé par Telegram/);
 });
 
 test("settings warnings are shown without blocking Test", async () => {
   const { mod } = await loadPlugin();
-  const data = { configured: true, missing: [], running: true, connected: true, warnings: ["kandev_url points at this computer"] };
+  const data = { configured: true, missing: [], running: true, connected: true, warnings: ["kandev_url pointe vers cet ordinateur"] };
   const tree = mod.renderStatusCard(makeHost().host, { phase: "ready", data }, noop);
-  assert.equal(textOf(findAll(tree, (n) => n.type === "Badge")[0]), "Connected");
-  assert.match(textOf(tree), /Warning: kandev_url points at this computer/);
-  assert.equal(buttonByText(tree, "Send test message").props.disabled, false);
+  assert.equal(textOf(findAll(tree, (n) => n.type === "Badge")[0]), "Connecté");
+  assert.match(textOf(tree), /Avertissement : kandev_url pointe vers cet ordinateur/);
+  assert.equal(buttonByText(tree, "Envoyer un message de test").props.disabled, false);
 });
 
 test("a refused alert is shown in the card", async () => {
   const { mod } = await loadPlugin();
-  const data = { configured: true, missing: [], running: true, connected: true, last_error: "", alert_error: "alert to user 42: telegram sendMessage: 400 Bad Request" };
+  const data = { configured: true, missing: [], running: true, connected: true, last_error: "", alert_error: "Telegram a refusé la requête" };
   const tree = mod.renderStatusCard(makeHost().host, { phase: "ready", data }, noop);
-  assert.match(textOf(tree), /Last refused alert: alert to user 42: telegram sendMessage: 400 Bad Request/);
+  assert.match(textOf(tree), /Dernier incident de notification : Telegram a refusé la requête/);
 });
 
 test("loadStatus reads the status webhook and rejects on HTTP errors", async () => {
@@ -169,8 +169,8 @@ test("loadStatus reads the status webhook and rejects on HTTP errors", async () 
   assert.deepEqual(await mod.loadStatus(ok.host), { configured: true });
   assert.deepEqual(ok.calls, [{ path: "/webhooks/status", method: "GET" }]);
 
-  const failing = makeHost({ "/webhooks/status": () => jsonResponse(503, { error: "the plugin is not ready yet" }) });
-  await assert.rejects(mod.loadStatus(failing.host), /the plugin is not ready yet/);
+  const failing = makeHost({ "/webhooks/status": () => jsonResponse(503, { error: "Le plugin est en cours de démarrage" }) });
+  await assert.rejects(mod.loadStatus(failing.host), /Le plugin est en cours de démarrage/);
 });
 
 test("runTest posts to the test webhook and toasts the outcome", async () => {
@@ -178,15 +178,15 @@ test("runTest posts to the test webhook and toasts the outcome", async () => {
   const ok = makeHost({ "/webhooks/test": () => jsonResponse(200, { ok: true, sent: 2 }) });
   await mod.runTest(ok.host);
   assert.deepEqual(ok.calls, [{ path: "/webhooks/test", method: "POST" }]);
-  assert.deepEqual(ok.toasts, [{ kind: "success", msg: "Test message sent to 2 users." }]);
+  assert.deepEqual(ok.toasts, [{ kind: "success", msg: "Message de test envoyé à 2 utilisateurs." }]);
 
-  const refused = makeHost({ "/webhooks/test": () => jsonResponse(200, { ok: false, error: "No allowed user ids are set." }) });
+  const refused = makeHost({ "/webhooks/test": () => jsonResponse(200, { ok: false, error: "Aucun utilisateur Telegram autorisé." }) });
   await mod.runTest(refused.host);
-  assert.deepEqual(refused.toasts, [{ kind: "error", msg: "No allowed user ids are set." }]);
+  assert.deepEqual(refused.toasts, [{ kind: "error", msg: "Aucun utilisateur Telegram autorisé." }]);
 
   const down = makeHost();
   await mod.runTest(down.host);
-  assert.deepEqual(down.toasts, [{ kind: "error", msg: "network down" }]);
+  assert.deepEqual(down.toasts, [{ kind: "error", msg: "Impossible de joindre le plugin Telegram." }]);
 });
 
 test("the mounted card fetches the status once", async () => {
@@ -194,6 +194,6 @@ test("the mounted card fetches the status once", async () => {
   const { host, calls } = makeHost({ "/webhooks/status": () => jsonResponse(200, { configured: false, missing: [] }) });
   const Card = mod.makeStatusCard(host);
   const tree = Card();
-  assert.match(textOf(tree), /Loading status/);
+  assert.match(textOf(tree), /Chargement de l’état du bot/);
   assert.deepEqual(calls, [{ path: "/webhooks/status", method: "GET" }]);
 });

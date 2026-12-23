@@ -91,7 +91,7 @@ func TestFlushAlerts_QuietHoursHoldAlertsUntilTheyEnd(t *testing.T) {
 	b.flushAlerts(ctx)
 	sent := tg.sentMessages()
 	require.Len(t, sent, 1)
-	require.Contains(t, sent[0].Msg.Text, "2 updates from kandev")
+	require.Contains(t, sent[0].Msg.Text, "2 mises à jour Kandev")
 }
 
 func TestFlushAlerts_MutedTaskIsSkippedAndNotReplayed(t *testing.T) {
@@ -128,7 +128,7 @@ func TestFlushAlerts_WorkflowFilter(t *testing.T) {
 	b.flushAlerts(ctx)
 	sent := tg.sentMessages()
 	require.Len(t, sent, 1)
-	require.Equal(t, "Needs permission: Fix login\nRun npm test (execute)", sent[0].Msg.Text)
+	require.Equal(t, "Autorisation demandée : Fix login\nRun npm test (execute)", sent[0].Msg.Text)
 }
 
 func TestAlertFilter_UnknownWorkflowIsNotDropped(t *testing.T) {
@@ -152,8 +152,8 @@ func TestStatus_NotesMutedTasksAndQuietHours(t *testing.T) {
 	b.cfg.QuietHours = q
 
 	text := b.statusMessage(ctx).Text
-	require.Contains(t, text, "1 task is muted. /unmute lists them.")
-	require.Contains(t, text, "Quiet hours until 11:30: alerts are held until then.")
+	require.Contains(t, text, "Tâches en sourdine : 1. Utilisez /unmute pour les afficher.")
+	require.Contains(t, text, "Les alertes sont différées jusqu’à 11:30 (heures calmes).")
 }
 
 func TestSetHost_RegistersTheCommandMenu(t *testing.T) {

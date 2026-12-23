@@ -41,7 +41,7 @@ func TestFlushAlerts_NewPendingInteractionAlertsEachUserOnce(t *testing.T) {
 	require.Len(t, sent, 2)
 	require.Equal(t, int64(42), sent[0].ChatID)
 	require.Equal(t, int64(43), sent[1].ChatID)
-	require.Equal(t, "Needs permission: Fix login\nRun npm test (execute)", sent[0].Msg.Text)
+	require.Equal(t, "Autorisation demandée : Fix login\nRun npm test (execute)", sent[0].Msg.Text)
 	require.Equal(t, testBase+"/t/task-1", sent[0].Msg.Buttons[0].URL)
 	require.Equal(t, int64(0), sent[0].ReplyTo)
 
@@ -88,7 +88,7 @@ func TestFlushAlerts_BatchesBurstIntoOneMessage(t *testing.T) {
 	b.flushAlerts(ctx)
 	sent := tg.sentMessages()
 	require.Len(t, sent, 1)
-	require.True(t, strings.HasPrefix(sent[0].Msg.Text, "5 updates from kandev:"))
+	require.True(t, strings.HasPrefix(sent[0].Msg.Text, "5 mises à jour Kandev"))
 }
 
 func TestFlushAlerts_PagesThroughListPending(t *testing.T) {
@@ -112,7 +112,7 @@ func TestFlushAlerts_ClarificationAndUnknownTaskTitle(t *testing.T) {
 		Status:    pluginsdk.InteractionStatusPending,
 		Questions: []pluginsdk.InteractionQuestion{{Prompt: "Which DB?\nmore"}}})
 	b.flushAlerts(ctx)
-	require.Equal(t, "Has a question: Untitled task\nWhich DB?", tg.sentMessages()[0].Msg.Text)
+	require.Equal(t, "Question en attente : Tâche sans titre\nWhich DB?", tg.sentMessages()[0].Msg.Text)
 }
 
 func TestFlushAlerts_InteractionToggleOffMarksSeenWithoutSending(t *testing.T) {
@@ -136,7 +136,7 @@ func TestFlushAlerts_ListPendingErrorStillSendsQueuedTaskAlerts(t *testing.T) {
 	queueAlert(t, b, alert{Kind: alertCompleted, TaskID: "task-1", TaskTitle: "Fix login"})
 	b.flushAlerts(ctx)
 	require.Len(t, tg.sentMessages(), 1)
-	require.Equal(t, "Finished: Fix login", tg.sentMessages()[0].Msg.Text)
+	require.Equal(t, "Terminée : Fix login", tg.sentMessages()[0].Msg.Text)
 }
 
 func TestFlushAlerts_ForbiddenUserDoesNotBlockOthers(t *testing.T) {
@@ -176,7 +176,7 @@ func TestFlushAlerts_SettlesPerUser(t *testing.T) {
 	require.Equal(t, attemptsTo42, tg.sendAttemptsTo(42), "a settled user is not retried")
 	msgs := tg.sentTo(43)
 	require.Len(t, msgs, 1)
-	require.Contains(t, msgs[0].Msg.Text, "2 updates from kandev:")
+	require.Contains(t, msgs[0].Msg.Text, "2 mises à jour Kandev")
 	require.Empty(t, queuedAlerts(t, b))
 
 	b.flushAlerts(ctx)
@@ -301,7 +301,7 @@ func TestOnEvent_TaskAlertIsQueuedAndFlushedWithInteractions(t *testing.T) {
 	b.flushAlerts(ctx)
 	sent := tg.sentMessages()
 	require.Len(t, sent, 1)
-	require.Contains(t, sent[0].Msg.Text, "2 updates from kandev:")
+	require.Contains(t, sent[0].Msg.Text, "2 mises à jour Kandev")
 	require.Len(t, sent[0].Msg.Buttons, 2)
 }
 
@@ -407,7 +407,7 @@ func TestFlushAlerts_TransientSendFailureRetriesNextCycle(t *testing.T) {
 	b.flushAlerts(ctx)
 	msgs := tg.sentMessages()
 	require.Len(t, msgs, 1)
-	require.Contains(t, msgs[0].Msg.Text, "2 updates from kandev:", "the interaction and the requeued task alert both go out")
+	require.Contains(t, msgs[0].Msg.Text, "2 mises à jour Kandev", "the interaction and the requeued task alert both go out")
 }
 
 func TestFlushAlerts_AllUsersForbiddenStillMarksSent(t *testing.T) {
@@ -444,7 +444,7 @@ func TestFlushAlerts_PermanentClientErrorSettlesAndIsRecorded(t *testing.T) {
 
 	status, err := b.store.botStatus(ctx)
 	require.NoError(t, err)
-	require.Contains(t, status.AlertError, "400 Bad Request: chat not found")
+	require.Contains(t, status.AlertError, "Telegram a refusé la requête (400).")
 	require.NotContains(t, status.AlertError, testToken)
 }
 
@@ -468,7 +468,7 @@ func TestFlushAlerts_RejectedButtonFallsBackToPlainMessage(t *testing.T) {
 	b.flushAlerts(ctx)
 	msgs := tg.sentMessages()
 	require.Len(t, msgs, 1)
-	require.Equal(t, "Needs permission: Fix login\nRun npm test (execute)", msgs[0].Msg.Text)
+	require.Equal(t, "Autorisation demandée : Fix login\nRun npm test (execute)", msgs[0].Msg.Text)
 	require.Empty(t, msgs[0].Msg.Buttons)
 	require.Equal(t, 3, tg.sendAttempts(), "with links, then actions only, then plain text, each once")
 
@@ -477,7 +477,7 @@ func TestFlushAlerts_RejectedButtonFallsBackToPlainMessage(t *testing.T) {
 	require.Equal(t, sentSet{42: {"i1": true}}, sent)
 	status, err := b.store.botStatus(ctx)
 	require.NoError(t, err)
-	require.Contains(t, status.AlertError, "button URL is invalid")
+	require.Contains(t, status.AlertError, "Alerte envoyée avec un clavier réduit ou sans boutons.")
 }
 
 func TestFlushAlerts_RefusedLinkKeepsActionButtons(t *testing.T) {
@@ -488,7 +488,7 @@ func TestFlushAlerts_RefusedLinkKeepsActionButtons(t *testing.T) {
 	b.flushAlerts(context.Background())
 	msgs := tg.sentMessages()
 	require.Len(t, msgs, 1)
-	require.Equal(t, []linkButton{{Text: "Mute", Data: "m:task-1"}, {Text: "Done", Data: "d:task-1"}}, msgs[0].Msg.Buttons,
+	require.Equal(t, []linkButton{{Text: "Actualiser", Data: "r:task-1"}, {Text: "Muter", Data: "m:task-1"}}, msgs[0].Msg.Buttons,
 		"a localhost kandev URL loses only its link")
 	require.Equal(t, 2, tg.sendAttempts())
 }
@@ -580,7 +580,7 @@ func TestOnEvent_TaskAlertSurvivesRestartBeforeFlush(t *testing.T) {
 	b2.flushAlerts(ctx)
 	msgs := tg2.sentMessages()
 	require.Len(t, msgs, 1)
-	require.Equal(t, "Finished: Fix login", msgs[0].Msg.Text)
+	require.Equal(t, "Terminée : Fix login", msgs[0].Msg.Text)
 
 	b2.flushAlerts(ctx)
 	require.Len(t, tg2.sentMessages(), 1, "a delivered alert leaves the queue")
@@ -615,7 +615,7 @@ func TestOnEvent_RedeliveredEventIsQueuedOnce(t *testing.T) {
 
 	b.flushAlerts(ctx)
 	require.Len(t, tg.sentMessages(), 1)
-	require.Equal(t, "Finished: Fix login", tg.sentMessages()[0].Msg.Text)
+	require.Equal(t, "Terminée : Fix login", tg.sentMessages()[0].Msg.Text)
 }
 
 func TestOnEvent_QueueWriteFailureAsksForRedeliveryWithoutMarker(t *testing.T) {

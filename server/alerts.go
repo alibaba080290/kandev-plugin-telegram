@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"log"
 	"time"
 
@@ -21,7 +20,7 @@ const (
 	// maxQueuedAlerts bounds task alerts waiting for delivery, so a long
 	// Telegram outage cannot grow the queue without limit.
 	maxQueuedAlerts = 50
-	untitledTask    = "Untitled task"
+	untitledTask    = "Tâche sans titre"
 )
 
 // alertLoop sends alerts until ctx ends. Pending interactions come from the
@@ -273,21 +272,24 @@ func (b *bot) interactionState(ctx context.Context) ([]pluginsdk.Interaction, se
 	return pending, stored, nil
 }
 
-func listAllPending(ctx context.Context, accessor pluginsdk.InteractionAccessor) ([]pluginsdk.Interaction, error) {
+func listPending(ctx context.Context, accessor pluginsdk.InteractionAccessor, filter pluginsdk.InteractionFilter) ([]pluginsdk.Interaction, bool, error) {
 	var all []pluginsdk.Interaction
 	page := pluginsdk.Page{Limit: pendingPageSize}
 	for i := 0; i < maxPendingPages; i++ {
-		items, info, err := accessor.ListPending(ctx, pluginsdk.InteractionFilter{}, page)
+		items, info, err := accessor.ListPending(ctx, filter, page)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		all = append(all, items...)
-		if info == nil || !info.HasMore || info.NextCursor == "" {
+		if info == nil || !info.HasMore {
+			return all, true, nil
+		}
+		if info.NextCursor == "" {
 			break
 		}
 		page.Cursor = info.NextCursor
 	}
-	return all, nil
+	return all, false, nil
 }
 
 // taskTitle looks a title up once per flush; a failed lookup still alerts.
@@ -312,18 +314,14 @@ func (b *bot) deliver(ctx context.Context, userID int64, msg outMessage) (settle
 	switch {
 	case err == nil:
 		if degraded != nil {
-			rejection = fmt.Sprintf("alert to user %d sent without links: %v", userID, degraded)
+			rejection = "Alerte envoyée avec un clavier réduit ou sans boutons. " + telegramNotice(degraded)
 		}
 		return true, rejection
 	case ctx.Err() != nil:
 		return false, ""
 	case isPermanent(err):
-		rejection = fmt.Sprintf("alert to user %d: %v", userID, err)
-		if isForbidden(err) {
-			log.Printf("telegram: user %d has not started the bot or blocked it", userID)
-		} else {
-			log.Printf("telegram: %s", rejection)
-		}
+		rejection = telegramNotice(err)
+		log.Printf("telegram: %s", rejection)
 		return true, rejection
 	default:
 		log.Printf("telegram: sending alert: %v", err)

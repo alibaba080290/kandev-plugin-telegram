@@ -55,8 +55,8 @@ func TestColumnAlert_BoardMoveNamesBothColumns(t *testing.T) {
 	b, _ := newMoveAlertBot(t)
 	got, ok := columnEvent(t, b, eventTaskMoved, moved("task-1", "step-backlog", "step-review", "tr-1"))
 	require.True(t, ok)
-	require.Equal(t, alert{Kind: alertMoved, TaskID: "task-1", TaskTitle: "Fix login", Detail: "Backlog to Review", WorkflowID: "wf-1"}, got)
-	require.Equal(t, "Moved: Fix login\nBacklog to Review", formatAlerts([]alert{got}, testBase).Text)
+	require.Equal(t, alert{Kind: alertMoved, TaskID: "task-1", TaskTitle: "Fix login", Detail: "Backlog vers Review", WorkflowID: "wf-1"}, got)
+	require.Equal(t, "Changement de colonne : Fix login\nBacklog vers Review", formatAlerts([]alert{got}, testBase).Text)
 }
 
 func TestColumnAlert_AutomaticMoveFromTaskUpdated(t *testing.T) {
@@ -66,7 +66,7 @@ func TestColumnAlert_AutomaticMoveFromTaskUpdated(t *testing.T) {
 
 	got, ok := columnEvent(t, b, eventTaskUpdated, taskEvent("task-1", "step-review", "REVIEW", "t2"))
 	require.True(t, ok, "a workflow move only publishes task.updated")
-	require.Equal(t, "Backlog to Review", got.Detail)
+	require.Equal(t, "Backlog vers Review", got.Detail)
 }
 
 func TestColumnAlert_OneMoveAlertsOnceWhicheverEventComesFirst(t *testing.T) {
@@ -128,7 +128,7 @@ func TestColumnAlert_CompletedTaskIsLeftToTheFinishedAlert(t *testing.T) {
 	b.cfg.AlertCompleted = false
 	got, ok := columnEvent(t, b, eventTaskUpdated, taskEvent("task-1", "step-review", "COMPLETED", "t3"))
 	require.True(t, ok, "with finished alerts off, the move is the only signal")
-	require.Equal(t, "Done to Review", got.Detail)
+	require.Equal(t, "Done vers Review", got.Detail)
 }
 
 func TestColumnAlert_MovedEventReadsTheTask(t *testing.T) {
@@ -163,7 +163,7 @@ func TestColumnAlert_EphemeralUpdatesAndUnknownColumns(t *testing.T) {
 
 	got, ok := columnEvent(t, b, eventTaskMoved, moved("task-2", "step-gone", "step-new", "tr-2"))
 	require.True(t, ok)
-	require.Equal(t, "another column to another column", got.Detail)
+	require.Equal(t, "une autre colonne vers une autre colonne", got.Detail)
 }
 
 func TestColumnAlert_AcrossWorkflowsReadsBothWorkflows(t *testing.T) {
@@ -172,7 +172,7 @@ func TestColumnAlert_AcrossWorkflowsReadsBothWorkflows(t *testing.T) {
 	payload["to_workflow_id"] = "wf-2"
 	got, ok := columnEvent(t, b, eventTaskMoved, payload)
 	require.True(t, ok)
-	require.Equal(t, "Review to Inbox", got.Detail)
+	require.Equal(t, "Review vers Inbox", got.Detail)
 }
 
 func TestTaskStepLog_CapsOldestEntries(t *testing.T) {
@@ -199,5 +199,5 @@ func TestOnEvent_TaskUpdatedQueuesTheColumnAlert(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, queue, 1)
 	require.Equal(t, alertMoved, queue[0].Kind)
-	require.Equal(t, "Backlog to Review", queue[0].Detail, "the detail survives the state round trip")
+	require.Equal(t, "Backlog vers Review", queue[0].Detail, "the detail survives the state round trip")
 }

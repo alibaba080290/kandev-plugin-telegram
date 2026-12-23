@@ -92,7 +92,7 @@ func TestPollOnce_StartAndHelpReplyWithHelp(t *testing.T) {
 	require.Len(t, sent, 4)
 	for _, m := range sent {
 		require.Equal(t, int64(42), m.ChatID)
-		require.Contains(t, m.Msg.Text, "/new")
+		require.Contains(t, m.Msg.Text, "/aide")
 		require.Contains(t, m.Msg.Text, "/status")
 		require.NotContains(t, m.Msg.Text, "—")
 	}
@@ -170,7 +170,7 @@ func TestPollLoop_RecordsErrorInStatusWithoutToken(t *testing.T) {
 
 	status, err := b.store.botStatus(context.Background())
 	require.NoError(t, err)
-	require.Contains(t, status.LastError, "Conflict")
+	require.Contains(t, status.LastError, "409")
 	require.NotContains(t, status.LastError, testToken)
 }
 
@@ -246,10 +246,9 @@ func TestPollLoop_StopsWhileRetryingOffsetRead(t *testing.T) {
 }
 
 func TestPollOnce_RepliesWithoutButtonsWhenTelegramRefusesThem(t *testing.T) {
-	b, host, tg := newTriageBot(t)
-	host.data().agentReply = `{"workspace_id":"ws-1","workflow_id":"wf-1","title":"Write docs"}`
+	b, _, tg := newActionBot(t)
 	tg.sendErrWithButtons = badRequest("Bad Request: inline keyboard button URL is invalid")
-	tg.queueUpdates(privateText(1, 42, "/status"), privateText(2, 42, "/new write the docs"))
+	tg.queueUpdates(privateText(1, 42, "/status"), privateText(2, 42, "/task fix"))
 
 	_, err := b.pollOnce(context.Background(), 0)
 	require.NoError(t, err)
@@ -260,37 +259,25 @@ func TestPollOnce_RepliesWithoutButtonsWhenTelegramRefusesThem(t *testing.T) {
 		require.Equal(t, int64(42), m.ChatID)
 		require.Equal(t, int64((i+1)*10), m.ReplyTo, "the plain-text retry still replies to the command")
 	}
-	require.Contains(t, sent[1].Msg.Text, "KAN-7 Write docs")
-	require.Equal(t, 4, tg.sendAttempts(), "one refused try and one plain retry per reply")
+	require.Contains(t, sent[1].Msg.Text, "Fix login")
+	require.Equal(t, 5, tg.sendAttempts(), "the task reply also retries with action buttons only")
 }
 
-func TestPollOnce_NewReactsBeforeTriage(t *testing.T) {
-	b, host, tg := newTriageBot(t)
-	host.data().agentReply = `{"workspace_id":"ws-1","workflow_id":"wf-1","title":"Write docs"}`
-	var reactionsDuringTriage int
-	host.data().onAgentInvoke = func() { reactionsDuringTriage = len(tg.sentReactions()) }
-	tg.queueUpdates(privateText(1, 42, "/new write the docs"), privateText(2, 42, "/status"), privateText(3, 42, "/new"))
+func TestPollOnce_NewIsUnavailable(t *testing.T) {
+	b, host, tg := newActionBot(t)
+	reply := privateText(3, 42, "/new exemple")
+	reply.Message.ReplyToMessage = &tgMessage{Text: "Contexte factice"}
+	tg.queueUpdates(privateText(1, 42, "/new"), privateText(2, 42, "/new exemple"), reply)
 
 	_, err := b.pollOnce(context.Background(), 0)
 	require.NoError(t, err)
-	require.Equal(t, []fakeReaction{{ChatID: 42, MessageID: 10, Emoji: "👀"}}, tg.sentReactions(),
-		"only a /new with text gets the reaction, on the command message")
-	require.Equal(t, 1, reactionsDuringTriage, "the reaction is shown while triage runs")
 	require.Len(t, tg.sentMessages(), 3)
-}
-
-func TestPollOnce_FailedReactionStillFilesTheTask(t *testing.T) {
-	b, host, tg := newTriageBot(t)
-	host.data().agentReply = `{"workspace_id":"ws-1","workflow_id":"wf-1","title":"Write docs"}`
-	tg.reactionErr = badRequest("Bad Request: REACTION_INVALID")
-	tg.queueUpdates(privateText(1, 42, "/new write the docs"))
-
-	_, err := b.pollOnce(context.Background(), 0)
-	require.NoError(t, err)
-	require.Len(t, host.data().created, 1)
-	sent := tg.sentMessages()
-	require.Len(t, sent, 1)
-	require.Contains(t, sent[0].Msg.Text, "Write docs")
+	for _, sent := range tg.sentMessages() {
+		require.Contains(t, sent.Msg.Text, "La création de tâche depuis Telegram n’est pas disponible.")
+		require.Contains(t, sent.Msg.Text, testBase)
+	}
+	require.Zero(t, host.data().taskGetCalls)
+	require.Zero(t, host.data().taskListCalls)
 }
 
 func TestPollOnce_ReplyKeepsButtonsWhenTelegramAcceptsThem(t *testing.T) {
