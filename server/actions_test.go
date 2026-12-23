@@ -277,5 +277,5 @@ func TestHelpMentionsTheNewCommands(t *testing.T) {
 	for _, cmd := range tg.commands {
 		commands = append(commands, cmd.Command)
 	}
-	require.Equal(t, []string{"status", "task", "mute", "unmute", "help", "aide"}, commands)
+	require.Equal(t, []string{"projet", "status", "task", "mute", "unmute", "help", "aide"}, commands)
 }

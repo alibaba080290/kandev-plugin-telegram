@@ -35,3 +35,16 @@ func TestParseCommand(t *testing.T) {
 		require.Equal(t, tc.want, got, tc.text)
 	}
 }
+
+func TestHelpMentionsProjetAndWakeUp(t *testing.T) {
+	b, _, tg := newActionBot(t)
+	for _, input := range []string{"/aide", "/help", "Bonjour"} {
+		t.Run(input, func(t *testing.T) {
+			text := projectReply(t, b, tg, input).Text
+			for _, fragment := range []string{"/projet", "/task", "Réveil du chef de projet", "tâche pilote", "session", "dans Kandev", "ne vaut pas autorisation"} {
+				require.Contains(t, text, fragment)
+			}
+			require.LessOrEqual(t, messageUnits(text), 4096)
+		})
+	}
+}

@@ -22,11 +22,12 @@ Utilisez un seul poller par bot. Pour la recette, Florent prépare une instance 
 
 | Commande | Effet |
 | --- | --- |
+| `/projet` (alias `/project`) | Présente en lecture seule les tâches par espace, workflow et colonne, les tâches pilotes repérées, les demandes humaines et les avis consultatifs en attente. Les boutons ouvrent Kandev si son URL est configurée. |
 | `/status` | Liste les tâches en cours et les demandes en attente. L’espace de travail, le workflow et la colonne apparaissent quand ils sont lisibles. Le message indique aussi les tâches en sourdine et les heures calmes actives. |
 | `/task <mots>` | Cherche les titres contenant tous les mots. Affiche une fiche si la tâche est unique, ou jusqu’à dix résultats. |
 | `/mute <mots>` | Met en sourdine les alertes d’une tâche lorsque son titre correspond seul. |
 | `/unmute` | Liste les tâches en sourdine. Ajoutez des mots du titre pour rétablir les alertes correspondantes, ou `all` pour toutes. |
-| `/aide`, `/help`, `/start` | Affiche l’aide. |
+| `/aide`, `/help`, `/start` | Affiche les commandes actives et le parcours de réveil manuel. |
 
 Une fiche présente le titre, l’espace, le workflow, la colonne, l’état, les dates exposées, la tâche parente et le nombre d’interactions en attente si le SDK autorise leur lecture. Les plans et feuilles de route sont consultables dans Kandev. Les dates suivent le **Fuseau des fiches et des heures calmes**. La valeur par défaut est `Europe/Amsterdam`. Pour une fiche, un fuseau invalide revient à UTC. Une configuration d’heures calmes active exige un fuseau valide.
 
@@ -34,11 +35,19 @@ Les fiches et alertes individuelles proposent **Ouvrir la tâche** si l’URL es
 
 Un ancien bouton Done reçoit un refus explicite. L’ancienne commande `/new` dirige vers Kandev pour la création. Le bot ignore les commandes des comptes hors liste et des chats de groupe. Les boutons absents du clavier d’origine ou invalides sont refusés avant tout accès aux tâches.
 
+## Réveil manuel du chef de projet
+
+1. Envoyez `/projet` ou recherchez la tâche avec `/task <mots>`. Ouvrez le lien de la tâche s’il est disponible.
+2. Dans Kandev, ouvrez la tâche pilote ou la tâche concernée. Écrivez un message dans sa session ou relancez-la si nécessaire.
+3. Traitez les questions, les approbations et les autorisations officielles dans Kandev.
+
+Telegram consulte les tâches et les interactions en lecture seule. La commande `/projet` indique si une source est indisponible ou si un décompte est partiel. Le contrat du SDK documente les droits requis pour un éventuel réveil natif. [Audit du SDK](docs/AUDIT-P0.md#données-de-tâche-et-réveil)
+
 ## Alertes et limites
 
 - Le plugin relit les demandes d’autorisation et les questions en attente toutes les 15 secondes et après les événements Kandev pertinents. L’état persistant évite de répéter les alertes déjà traitées.
 - Les réglages permettent d’alerter sur la fin d’une tâche, un échec au démarrage, l’entrée en revue ou un changement de colonne. Les alertes de revue et de colonne sont désactivées par défaut. Les alertes de tâche dépendent des événements livrés par Kandev.
-- Les **Heures calmes** diffèrent les envois jusqu’à la fin du créneau indiqué, par exemple `22:00-07:00`. **Limiter les alertes à ces workflows** filtre les alertes par nom. Le filtre ne restreint pas `/status` et `/task`.
+- Les **Heures calmes** diffèrent les envois jusqu’à la fin du créneau indiqué, par exemple `22:00-07:00`. **Limiter les alertes à ces workflows** filtre les alertes par nom. Le filtre concerne les alertes. `/projet`, `/status` et `/task` restent globaux.
 - Une rafale d’alertes est regroupée en un message. La file stocke jusqu’à 50 alertes de tâche. En cas de saturation, les alertes les plus anciennes sont écartées. Le bot respecte `retry_after` en cas de réponse Telegram 429 et conserve le suivi par destinataire.
 - Le texte est envoyé sans mode de formatage et plafonné à 4096 unités UTF-16. Les messages raccourcis portent une mention explicite et gardent le lien final lorsqu’il tient dans la limite. Les données de bouton sont limitées à 64 octets.
 - La position du poller est persistée avant le traitement de chaque mise à jour. Une commande interrompue en cours de traitement peut être perdue. Au redémarrage, la commande enregistrée en cours reçoit un avis si possible.

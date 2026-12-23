@@ -138,6 +138,8 @@ func (b *bot) handleUpdate(ctx context.Context, u tgUpdate) {
 	switch cmd.Name {
 	case "aide", "help":
 		b.reply(ctx, msg, outMessage{Text: helpText})
+	case "projet", "project":
+		b.reply(ctx, msg, b.projectMessage(ctx))
 	case "status":
 		b.beginCommand(ctx, msg, cmd.Name)
 		b.reply(ctx, msg, b.statusMessage(ctx))

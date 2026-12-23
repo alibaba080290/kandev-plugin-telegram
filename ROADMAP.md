@@ -1,6 +1,6 @@
 # Feuille de route du fork Telegram
 
-Florent a autorisé TG-P0, TG-V2a, TG-V2b et TG-V2c dans cet ordre. Un seul lot est actif à la fois. Chaque lot passe par la revue indépendante et la validation humaine avant son intégration.
+Florent a autorisé TG-P0, TG-V2a, TG-V2b et TG-V2c dans cet ordre. Un seul lot est actif à la fois. Chaque lot passe par la revue indépendante et la validation humaine avant son intégration. TG-V3a est retiré.
 
 Tous les lots utilisent les [contrôles hors ligne](AGENTS.md#contrôles-hors-ligne), la comparaison des résultats à la base et les scans Gitleaks fichiers, Gitleaks historique et Semgrep via Kandev Dev Tools. La recette TG-V2 exige un bot Telegram distinct et une instance Kandev de test. L'inscription du fork à la liste autorisée de Dev Tools est requise pour les opérations GitHub du workflow de publication. Elle est distincte des contrôles locaux de développement.
 
@@ -22,7 +22,7 @@ Tous les lots utilisent les [contrôles hors ligne](AGENTS.md#contrôles-hors-li
 
 ## TG-V2b · Retours consultatifs sur le projet
 
-- **État** — En cours.
+- **État** — Intégré par la PR #3 dans `79e2760`, recette à faire.
 - **Objectif** — Permettre à un agent de recueillir et de prendre en compte un retour projet transmis par Telegram.
 - **Dépendances** — Florent a autorisé le démarrage après l’intégration de TG-V2a, avec recette différée. La réserve TG-V2A-QA-R01 reste à lever avant tout déploiement, y compris R1 (compatibilité de Kandev 0.109.0 avec le SDK épinglé à vérifier), R2, R3 et le comportement de `reply_markup`. La recette TG-V2b utilise aussi un bot et un Kandev de test.
 - **Critères d'acceptation** — `request_project_feedback`, `read_project_feedback` et `ack_project_feedback` servent uniquement à des échanges consultatifs. Les retours et leur état persistent après redémarrage. Les boutons transportent des callbacks opaques de 64 octets au maximum. Une réponse libre s'associe à la demande par code ou par réponse au message d'origine. Les décisions officielles et les autorisations restent dans Kandev.
@@ -30,6 +30,7 @@ Tous les lots utilisent les [contrôles hors ligne](AGENTS.md#contrôles-hors-li
 
 ## TG-V2c · Supervision et réveil
 
+- **État** — En cours.
 - **Objectif** — Donner un point d'entrée de supervision du projet et une procédure de réveil.
 - **Dépendances** — TG-V2b intégré. Tout réveil natif dépend d'un contrat établi par l'[audit SDK](docs/AUDIT-P0.md#données-de-tâche-et-réveil), d'une capacité autorisée et d'une vérification sur le Kandev de test.
 - **Critères d'acceptation** — `/projet` présente les informations disponibles sur le projet, et `/aide` décrit les commandes actives et le parcours de réveil. Utiliser un réveil manuel tant que les conditions du réveil natif restent à établir.
@@ -37,16 +38,37 @@ Tous les lots utilisent les [contrôles hors ligne](AGENTS.md#contrôles-hors-li
 
 ## Phases ultérieures
 
-### TG-V3a · Vocal, phase ultérieure, autorisation distincte
+### TG-V3a
 
-- **Objectif** — Transcrire localement les messages vocaux.
-- **Dépendances** — TG-V2 validée, autorisation distincte du lot et décision sur l'éventuel téléchargement ou usage de modèle.
-- **Critères d'acceptation** — Transcription locale démontrée avec des vocaux de test. Les formats et limites sont précisés lors du cadrage autorisé.
-- **Contrôles** — Contrôles communs et SMOKE avec des vocaux de test après autorisation.
+Retiré par décision de Florent (2026-12-23), aucune dépendance de reconnaissance vocale.
 
 ### TG-V3b · Fichiers et rapports, phase ultérieure, autorisation distincte
 
-- **Objectif** — Transmettre des rapports et fichiers générés au moyen d'une file d'envoi.
-- **Dépendances** — TG-V2 validée et autorisation distincte du lot.
-- **Critères d'acceptation** — Génération, mise en file et envoi vérifiés sur des données de test. Les formats, limites et règles de reprise sont précisés lors du cadrage autorisé.
-- **Contrôles** — Contrôles communs et SMOKE de génération, d'envoi et de reprise après autorisation.
+- **Objectif** — Envoyer via Telegram des rapports, des fichiers, des captures d'écran et des preuves de tests.
+- **Dépendances** — TG-V2 validée, recettes TG-V2a et TG-V2b comprises, et autorisation distincte du lot.
+- **Cadrage** — Préciser la file d'envoi, les formats, les limites et les règles de reprise.
+
+## Backlog priorisé
+
+### P1
+
+- **REC-V2a** — Recette sur le bot et le Kandev de test, y compris les boutons, les clés orphelines (R2) et la réapprobation (R3).
+- **REC-V2b** — Recette du parcours consultatif (bouton, code, réponse au message, expiration, accusé et refus) et réapprobation des nouveaux outils d'agent.
+- **R1** — Vérifier la compatibilité de Kandev 0.109.0 avec le SDK épinglé.
+
+### P2
+
+- **R-V2b-4** — Limiter aux PR l'annulation des exécutions concurrentes de CI. Traité dans TG-V2c.
+- **R-V2b-1** — Une réponse peut être perdue en cas d'arrêt brutal après la persistance de l'offset du poller.
+- **OBS-3** — Une interruption entre deux réservations peut laisser une demande en attente d'un envoi.
+- **B-4** — Dev Tools ne met pas à jour le corps d'une PR existante avec `github_publish`.
+- **B-1** — Dev Tools reçoit une réponse HTTP 400 à la consultation des alertes Dependabot.
+
+### P3
+
+- **OBS-1** — Au-delà de 100 entrées, une demande terminée peut être évincée avant sept jours.
+- **OBS-2** — Le verrou reste détenu pendant l'envoi Telegram, jusqu'à 20 secondes.
+- **OBS-4** — Après `receipt_not_saved`, la réponse doit utiliser le code.
+- **R-V2b-2** — Réutiliser une clé d'idempotence après la purge crée une nouvelle demande.
+- **B-3** — Le dépôt reste hors du périmètre du contrôleur QA web.
+- **NIT-1** — Deux libellés sont intervertis dans le tableau CI du rapport TG-V2b.
