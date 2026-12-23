@@ -1,6 +1,6 @@
 # Recettes TG-V2a, TG-V2b et TG-V2c sur bot et Kandev de test
 
-Florent fournit un bot Telegram et une instance Kandev distincts de la production. Utilisez un seul poller pour le bot de test. Notez le SHA du commit, le nom de l’archive, la version de Kandev et les résultats des étapes. Gardez les jetons et les identifiants réels hors des traces et captures.
+Le mainteneur fournit un bot Telegram et une instance Kandev distincts de la production. Utilisez un seul poller pour le bot de test. Notez le SHA du commit, le nom de l’archive, les résultats des étapes. Consignez la version de Kandev dans les preuves internes de recette. Gardez les jetons et les identifiants réels hors des traces et captures.
 
 ## Installation et interface
 
@@ -40,7 +40,7 @@ Utilisez le paquet 0.3.0 et des tâches factices. Notez le SHA du commit, la ver
 6. Créez une demande avec `expires_in_hours: 1`. Après l’heure affichée, essayez son bouton et son code. Vérifiez les refus et l’état `expired`. Vérifiez séparément que le bot ignore un compte hors liste et les messages en groupe.
 7. Si l’URL de test fait refuser le bouton d’ouverture, vérifiez le repli et, lorsque le texte libre est activé, la réponse au message réellement reçu.
 
-Identifiez la preuve de cette recette comme **TG-V2B-QA-R01**. Si l’environnement manque, consignez la réserve comme non réalisée. Avant tout déploiement, les réserves TG-V2A-QA-R01 et TG-V2B-QA-R01 restent à lever sur un environnement de test, dont la compatibilité avec Kandev 0.109.0 et le comportement de `reply_markup`.
+Identifiez la preuve de cette recette comme **TG-V2B-QA-R01**. Si l’environnement manque, consignez la réserve comme non réalisée. Avant tout déploiement, les réserves TG-V2A-QA-R01 et TG-V2B-QA-R01 restent à lever sur un environnement de test, dont la compatibilité de la version de Kandev cible de la recette avec le SDK épinglé et le comportement de `reply_markup`.
 
 ## Supervision et réveil TG-V2c
 

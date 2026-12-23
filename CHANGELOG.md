@@ -5,6 +5,9 @@
 - `/projet` présente en lecture seule les tâches par colonne, les tâches pilotes repérées et les demandes et avis consultatifs en attente. Les boutons ouvrent Kandev.
 - `/aide` et `/help` décrivent le réveil manuel du chef de projet dans sa session Kandev.
 - L’annulation des exécutions concurrentes de CI et Build est limitée aux PR.
+- `/projet` vérifie les avis en attente dans leurs enregistrements et signale une indisponibilité si une lecture échoue.
+- Ajout du contrôle local de confidentialité pour les fichiers suivis, les textes avant publication et l’historique.
+- La documentation utilise des rôles génériques et des paramètres de compilation propres à l’environnement.
 
 ## [0.3.0] - 2026-12-23
 

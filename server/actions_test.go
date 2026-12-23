@@ -73,7 +73,7 @@ func TestCallback_MuteButton(t *testing.T) {
 
 func TestCallback_RejectsLegacyDoneWithoutHostReads(t *testing.T) {
 	b, host, tg := newActionBot(t)
-	require.Contains(t, press(t, b, tg, 42, "d:task-1"), "uniquement dans Kandev")
+	require.Equal(t, "Le passage en Done se fait uniquement dans Kandev. Ce bouton n’est plus disponible.", press(t, b, tg, 42, "d:task-1"))
 	require.Zero(t, host.data().taskGetCalls)
 }
 

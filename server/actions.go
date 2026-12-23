@@ -60,7 +60,7 @@ func (b *bot) runAction(ctx context.Context, q *tgCallbackQuery) string {
 	const invalidButton = "Ce bouton n’est plus valide."
 	action, taskID, ok := strings.Cut(q.Data, ":")
 	if ok && action == "d" {
-		return "Le passage en Done se fait uniquement dans Kandev par Florent. Ce bouton n’est plus disponible."
+		return "Le passage en Done se fait uniquement dans Kandev. Ce bouton n’est plus disponible."
 	}
 	if len(q.Data) > maxCallbackBytes || !ok || (action != actionMute && action != actionRefresh) ||
 		!callbackTaskID.MatchString(taskID) || !q.Message.hasCallback(q.Data) {
