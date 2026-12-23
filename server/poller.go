@@ -130,7 +130,9 @@ func (b *bot) handleUpdate(ctx context.Context, u tgUpdate) {
 		if msg.Text != "" && msg.Text[0] == '/' {
 			return // addressed to another bot
 		}
-		b.reply(ctx, msg, outMessage{Text: helpText})
+		if !b.handleFeedbackText(ctx, msg) {
+			b.reply(ctx, msg, outMessage{Text: helpText})
+		}
 		return
 	}
 	switch cmd.Name {

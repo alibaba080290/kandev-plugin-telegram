@@ -1,4 +1,4 @@
-# Recette TG-V2a sur bot et Kandev de test
+# Recettes TG-V2a et TG-V2b sur bot et Kandev de test
 
 Florent fournit un bot Telegram et une instance Kandev distincts de la production. Utilisez un seul poller pour le bot de test. Notez le SHA du commit, le nom de l’archive, la version de Kandev et les résultats des étapes. Gardez les jetons et les identifiants réels hors des traces et captures.
 
@@ -27,3 +27,17 @@ Florent fournit un bot Telegram et une instance Kandev distincts de la productio
 15. Sur une tâche factice, appelez `notify_user` deux fois avec les mêmes arguments et le même destinataire. Vérifiez un seul message et la réponse `duplicate: true` au second appel.
 
 Examinez la carte sur poste et le chat sur téléphone. Vérifiez la lisibilité des états, les actions et les messages d’erreur. Conservez des captures anonymisées si l’environnement le permet. Si le bot ou Kandev de test manque, consignez la recette comme non réalisée. La décision GO reste conditionnée à la réussite de cette recette.
+
+## Parcours consultatif TG-V2b
+
+Utilisez le paquet 0.3.0 et des tâches factices. Notez le SHA du commit, la version de Kandev, le résultat de chaque parcours et l’éventuelle demande de réapprobation lors de l’installation. Vérifiez le périmètre des capacités affiché avant approbation.
+
+1. Depuis une tâche de test, appelez `request_project_feedback` avec une question factice, deux options, `allow_free_text: true` et une clé stable. Vérifiez l’état `pending` via `read_project_feedback`. Dans le chat, vérifiez l’intitulé de la tâche, la mention consultative, les options, l’échéance et le lien si configuré. Répétez l’appel et attendez le même identifiant et un seul message.
+2. Choisissez un bouton. Vérifiez le retour Telegram et l’état `answered` dans la tâche. Appuyez sur l’autre bouton, puis répondez en texte. Vérifiez que le premier choix reste enregistré. Si Telegram ne renvoie pas le clavier d’origine dans `reply_markup`, consignez le refus et la version de l’environnement.
+3. Créez deux demandes distinctes. Sur la première, envoyez le code suivi d’un avis factice. Sur la seconde, répondez directement au message sans code. Vérifiez que chaque avis est associé à sa demande. Essayez ensuite une réponse avec un code inconnu et une réponse à un autre message. Le bot affiche l’aide. Vérifiez l’absence d’avis supplémentaire.
+4. Redémarrez Kandev de test et vérifiez que les avis restent lisibles. Dans une autre tâche puis dans un autre espace, vérifiez le retour `not_found` sur la lecture et l’acquittement des mêmes identifiants.
+5. Appelez `ack_project_feedback` deux fois pour un avis. Vérifiez l’état `acknowledged` et un seul accusé dans le chat du répondant. Dans Kandev, vérifiez que la tâche et toute interaction officielle restent à leur état initial.
+6. Créez une demande avec `expires_in_hours: 1`. Après l’heure affichée, essayez son bouton et son code. Vérifiez les refus et l’état `expired`. Vérifiez séparément que le bot ignore un compte hors liste et les messages en groupe.
+7. Si l’URL de test fait refuser le bouton d’ouverture, vérifiez le repli et, lorsque le texte libre est activé, la réponse au message réellement reçu.
+
+Identifiez la preuve de cette recette comme **TG-V2B-QA-R01**. Si l’environnement manque, consignez la réserve comme non réalisée. Avant tout déploiement, les réserves TG-V2A-QA-R01 et TG-V2B-QA-R01 restent à lever sur un environnement de test, dont la compatibilité avec Kandev 0.109.0 et le comportement de `reply_markup`.

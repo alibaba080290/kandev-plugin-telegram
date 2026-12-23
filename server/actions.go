@@ -45,6 +45,11 @@ func (b *bot) handleCallback(ctx context.Context, q *tgCallbackQuery) {
 	if q.Message == nil || !b.authorized(&q.From, &q.Message.Chat) {
 		return
 	}
+	if strings.HasPrefix(q.Data, "f:") {
+		notice := b.feedbackCallback(ctx, q)
+		_ = b.tg.AnswerCallback(ctx, q.ID, notice)
+		return
+	}
 	notice := b.runAction(ctx, q)
 	if err := b.tg.AnswerCallback(ctx, q.ID, notice); err != nil && ctx.Err() == nil {
 		log.Printf("telegram: answering a button: %v", err)

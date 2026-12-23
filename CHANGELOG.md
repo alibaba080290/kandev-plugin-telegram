@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.0] - 2026-12-23
+
+- Ajout des outils `request_project_feedback`, `read_project_feedback` et `ack_project_feedback` pour les avis consultatifs liés à une tâche. L’état persiste et le premier avis valide reste disponible après redémarrage.
+- Les destinataires autorisés peuvent répondre par bouton, par code ou en citant le message, selon la demande. Les décisions officielles et les autorisations restent dans Kandev.
+- Les workflows CI et Build s’exécutent aussi après un push sur `main`.
+
+La version mineure en série 0.x accompagne l’ajout des trois outils sur les surfaces existantes, avec les mêmes capacités.
+
 ## [0.2.0] - 2026-12-23
 
 - Consultation des tâches en français avec fiches enrichies, état des demandes en attente et boutons Ouvrir la tâche, Actualiser et Muter.

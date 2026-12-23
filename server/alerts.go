@@ -341,24 +341,37 @@ func (b *bot) sendAlert(ctx context.Context, userID int64, msg outMessage) (degr
 // then as plain text; degraded is then the original rejection. A 400 from the
 // last retry is returned as err.
 func (b *bot) sendWithFallback(ctx context.Context, chatID int64, msg outMessage, replyTo int64) (degraded, err error) {
-	err = b.tg.SendMessage(ctx, chatID, msg, replyTo)
-	if err == nil || !isBadRequest(err) || len(msg.Buttons) == 0 {
-		return nil, err
+	_, degraded, err = sendWithFallback(ctx, chatID, msg, replyTo, func(ctx context.Context, chatID int64, msg outMessage, replyTo int64) (int64, error) {
+		return 0, b.tg.SendMessage(ctx, chatID, msg, replyTo)
+	})
+	return degraded, err
+}
+
+func (b *bot) sendWithFallbackID(ctx context.Context, chatID int64, msg outMessage, replyTo int64) (int64, error, error) {
+	return sendWithFallback(ctx, chatID, msg, replyTo, b.tg.SendMessageID)
+}
+
+func sendWithFallback(ctx context.Context, chatID int64, msg outMessage, replyTo int64,
+	send func(context.Context, int64, outMessage, int64) (int64, error),
+) (messageID int64, degraded, err error) {
+	id, firstErr := send(ctx, chatID, msg, replyTo)
+	if firstErr == nil || !isBadRequest(firstErr) || len(msg.Buttons) == 0 {
+		return id, nil, firstErr
 	}
-	var retryErr error
 	if actions := msg.withoutLinks(); msg.hasLinks() && len(actions.Buttons) > 0 {
-		retryErr = b.tg.SendMessage(ctx, chatID, actions, replyTo)
+		id, retryErr := send(ctx, chatID, actions, replyTo)
 		if retryErr == nil {
-			return err, nil
+			return id, firstErr, nil
 		}
 		if !isBadRequest(retryErr) {
-			return nil, retryErr
+			return 0, nil, retryErr
 		}
 	}
-	if plainErr := b.tg.SendMessage(ctx, chatID, outMessage{Text: msg.Text}, replyTo); plainErr != nil {
-		return nil, plainErr
+	id, plainErr := send(ctx, chatID, outMessage{Text: msg.Text}, replyTo)
+	if plainErr != nil {
+		return 0, nil, plainErr
 	}
-	return err, nil
+	return id, firstErr, nil
 }
 
 // taskAlertFromEvent maps a task.state_changed payload to an alert and queues
