@@ -63,7 +63,7 @@ func (b linkButton) isAction() bool { return b.Data != "" }
 
 // withoutLinks keeps only the action buttons of msg.
 func (m outMessage) withoutLinks() outMessage {
-	out := outMessage{Text: m.Text}
+	out := outMessage{Text: m.Text, SeparateActionRows: m.SeparateActionRows}
 	for _, b := range m.Buttons {
 		if b.isAction() {
 			out.Buttons = append(out.Buttons, b)
@@ -83,8 +83,9 @@ func (m outMessage) hasLinks() bool {
 
 // outMessage is a bot message before it is addressed to a chat.
 type outMessage struct {
-	Text    string
-	Buttons []linkButton
+	Text               string
+	Buttons            []linkButton
+	SeparateActionRows bool
 }
 
 // interactionAlert describes a pending permission or clarification: the

@@ -38,10 +38,15 @@ var notifyKeyPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$`
 
 var _ pluginsdk.AgentToolPlugin = (*telegramPlugin)(nil)
 
-// InvokeAgentTool serves notify_user. The task, session and workspace come
+// InvokeAgentTool dispatches the Telegram tools. The task, session and workspace come
 // only from the host-verified context, never from the arguments.
 func (p *telegramPlugin) InvokeAgentTool(ctx context.Context, req *pluginsdk.AgentToolRequest) (*pluginsdk.AgentToolResult, error) {
-	if req == nil || req.Name != notifyToolName {
+	if req == nil {
+		return notifyRejection("unknown_tool", "Unknown tool."), nil
+	}
+	switch req.Name {
+	case notifyToolName, requestFeedbackTool, readFeedbackTool, ackFeedbackTool:
+	default:
 		return notifyRejection("unknown_tool", "Unknown tool."), nil
 	}
 	c := req.Context
@@ -52,6 +57,24 @@ func (p *telegramPlugin) InvokeAgentTool(ctx context.Context, req *pluginsdk.Age
 	if b == nil {
 		return notifyRejection("bot_not_running", "The Telegram bot is not connected. Check Settings > Plugins > Telegram. Nothing was sent."), nil
 	}
+	switch req.Name {
+	case requestFeedbackTool:
+		args, problem := parseFeedbackArgs(req.Arguments, b.cfg.AllowedUserIDs)
+		if problem != "" {
+			return notifyRejection("invalid_arguments", problem), nil
+		}
+		return b.requestFeedback(ctx, c, args), nil
+	case readFeedbackTool, ackFeedbackTool:
+		id, _ := req.Arguments["request_id"].(string)
+		if len(req.Arguments) != 1 || !feedbackIDPattern.MatchString(id) {
+			return notifyRejection("invalid_arguments", "Provide a valid request_id."), nil
+		}
+		if req.Name == readFeedbackTool {
+			return b.readFeedback(ctx, c, id), nil
+		}
+		return b.ackFeedback(ctx, c, id), nil
+	}
+
 	args, problem := parseNotifyArgs(req.Arguments, b.cfg.AllowedUserIDs)
 	if problem != "" {
 		return notifyRejection("invalid_arguments", problem), nil

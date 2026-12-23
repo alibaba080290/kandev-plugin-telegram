@@ -14,7 +14,7 @@ Tous les lots utilisent les [contrôles hors ligne](AGENTS.md#contrôles-hors-li
 
 ## TG-V2a · Consultation des tâches en français
 
-- **État** — En cours.
+- **État** — Intégré par la PR #2 dans `fb96b0c`, recette à faire.
 - **Objectif** — Consulter les tâches et gérer les notifications depuis Telegram.
 - **Dépendances** — TG-P0 intégré. Préparer le bot et le Kandev de test avant la recette.
 - **Critères d'acceptation** — Supprimer le bouton Done et la commande `/new`. Refuser les anciens callbacks `d:`. Retirer `api_write: [tasks]` du manifeste. Enrichir `/status` et `/task` en français. Présenter les actions Ouvrir, Actualiser et Muter. Réserver commandes et callbacks aux chats privés et aux utilisateurs autorisés. Florent reste responsable du passage en Done.
@@ -22,10 +22,11 @@ Tous les lots utilisent les [contrôles hors ligne](AGENTS.md#contrôles-hors-li
 
 ## TG-V2b · Retours consultatifs sur le projet
 
+- **État** — En cours.
 - **Objectif** — Permettre à un agent de recueillir et de prendre en compte un retour projet transmis par Telegram.
-- **Dépendances** — TG-V2a intégré et environnement de recette disponible.
-- **Critères d'acceptation** — `request_project_feedback`, `read_project_feedback` et `ack_project_feedback` sont **PROPOSÉS** et servent uniquement à des échanges consultatifs. Les retours et leur état persistent après redémarrage. Les boutons transportent des callbacks opaques de 64 octets au maximum. Une réponse libre s'associe à la demande par code ou par réponse au message d'origine. Les décisions officielles et les autorisations restent dans Kandev.
-- **Contrôles** — Appliquer les contrôles communs. Tester la reprise après redémarrage, la limite en octets, les deux modes de réponse, les réponses non associables et les répétitions. Vérifier le parcours consultatif sur le bot et le Kandev de test avec le scénario SMOKE.
+- **Dépendances** — Florent a autorisé le démarrage après l’intégration de TG-V2a, avec recette différée. La réserve TG-V2A-QA-R01 reste à lever avant tout déploiement, y compris R1 (compatibilité de Kandev 0.109.0 avec le SDK épinglé à vérifier), R2, R3 et le comportement de `reply_markup`. La recette TG-V2b utilise aussi un bot et un Kandev de test.
+- **Critères d'acceptation** — `request_project_feedback`, `read_project_feedback` et `ack_project_feedback` servent uniquement à des échanges consultatifs. Les retours et leur état persistent après redémarrage. Les boutons transportent des callbacks opaques de 64 octets au maximum. Une réponse libre s'associe à la demande par code ou par réponse au message d'origine. Les décisions officielles et les autorisations restent dans Kandev.
+- **Contrôles** — Appliquer les contrôles communs. Tester la reprise après redémarrage, la limite en octets, les deux modes de réponse, les réponses non associables et les répétitions. Vérifier le parcours consultatif sur le bot et le Kandev de test avec le [scénario SMOKE TG-V2b](docs/SMOKE.md#parcours-consultatif-tg-v2b).
 
 ## TG-V2c · Supervision et réveil
 

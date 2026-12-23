@@ -106,6 +106,7 @@ type telegramClient interface {
 	GetUpdates(ctx context.Context, offset int64, timeoutSeconds int) ([]tgUpdate, error)
 	// SendMessage sends plain text; replyTo of 0 means not a reply.
 	SendMessage(ctx context.Context, chatID int64, msg outMessage, replyTo int64) error
+	SendMessageID(ctx context.Context, chatID int64, msg outMessage, replyTo int64) (int64, error)
 	// AnswerCallback acknowledges a button press with a short notice.
 	AnswerCallback(ctx context.Context, callbackID, text string) error
 	// SetCommands replaces the bot's command menu.
@@ -214,6 +215,23 @@ type tgSendMessage struct {
 }
 
 func (c *httpTelegram) SendMessage(ctx context.Context, chatID int64, msg outMessage, replyTo int64) error {
+	return c.sendMessage(ctx, chatID, msg, replyTo, nil)
+}
+
+func (c *httpTelegram) SendMessageID(ctx context.Context, chatID int64, msg outMessage, replyTo int64) (int64, error) {
+	var result struct {
+		MessageID int64 `json:"message_id"`
+	}
+	if err := c.sendMessage(ctx, chatID, msg, replyTo, &result); err != nil {
+		return 0, err
+	}
+	if result.MessageID <= 0 {
+		return 0, errors.New("telegram sendMessage: missing message ID")
+	}
+	return result.MessageID, nil
+}
+
+func (c *httpTelegram) sendMessage(ctx context.Context, chatID int64, msg outMessage, replyTo int64, result any) error {
 	req := tgSendMessage{
 		ChatID:             chatID,
 		Text:               capMessage(msg.Text),
@@ -222,10 +240,21 @@ func (c *httpTelegram) SendMessage(ctx context.Context, chatID int64, msg outMes
 	if replyTo != 0 {
 		req.ReplyParameters = map[string]any{"message_id": replyTo}
 	}
-	if rows := keyboardRows(msg.Buttons); len(rows) > 0 {
+	if rows := keyboardRowsForMessage(msg); len(rows) > 0 {
 		req.ReplyMarkup = map[string]any{"inline_keyboard": rows}
 	}
-	return c.call(ctx, "sendMessage", req, nil, sendRequestTimeout)
+	return c.call(ctx, "sendMessage", req, result, sendRequestTimeout)
+}
+
+func keyboardRowsForMessage(msg outMessage) [][]tgInlineButton {
+	if !msg.SeparateActionRows {
+		return keyboardRows(msg.Buttons)
+	}
+	rows := make([][]tgInlineButton, 0, len(msg.Buttons))
+	for _, button := range msg.Buttons {
+		rows = append(rows, []tgInlineButton{{Text: button.Text, CallbackData: button.Data, URL: button.URL}})
+	}
+	return rows
 }
 
 // keyboardRows puts each URL button on its own row and the action buttons

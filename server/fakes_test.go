@@ -237,6 +237,18 @@ type fakeInteractions struct {
 	d *fakeData
 }
 
+func (f *fakeInteractions) RespondToPermission(context.Context, pluginsdk.PermissionResponse) (*pluginsdk.Interaction, error) {
+	panic("unexpected Interactions.RespondToPermission")
+}
+
+func (f *fakeInteractions) AnswerClarification(context.Context, pluginsdk.ClarificationResponse) (*pluginsdk.Interaction, error) {
+	panic("unexpected Interactions.AnswerClarification")
+}
+
+func (f *fakeInteractions) CancelClarification(context.Context, string, string) (*pluginsdk.Interaction, error) {
+	panic("unexpected Interactions.CancelClarification")
+}
+
 // ListPending pages with the cursor holding the next index.
 func (f *fakeInteractions) ListPending(_ context.Context, filter pluginsdk.InteractionFilter, page pluginsdk.Page) ([]pluginsdk.Interaction, *pluginsdk.PageInfo, error) {
 	f.d.mu.Lock()
@@ -350,6 +362,7 @@ type fakeUpdatesResult struct {
 }
 
 type sentMessage struct {
+	ID      int64
 	ChatID  int64
 	Msg     outMessage
 	ReplyTo int64
@@ -395,7 +408,12 @@ func (f *fakeTelegram) GetUpdates(ctx context.Context, offset int64, _ int) ([]t
 	return nil, ctx.Err()
 }
 
-func (f *fakeTelegram) SendMessage(_ context.Context, chatID int64, msg outMessage, replyTo int64) error {
+func (f *fakeTelegram) SendMessage(ctx context.Context, chatID int64, msg outMessage, replyTo int64) error {
+	_, err := f.SendMessageID(ctx, chatID, msg, replyTo)
+	return err
+}
+
+func (f *fakeTelegram) SendMessageID(_ context.Context, chatID int64, msg outMessage, replyTo int64) (int64, error) {
 	f.mu.Lock()
 	hook := f.onSend
 	f.attempts++
@@ -413,14 +431,16 @@ func (f *fakeTelegram) SendMessage(_ context.Context, chatID int64, msg outMessa
 	if err == nil && msg.hasLinks() {
 		err = f.sendErrWithLinks
 	}
+	var id int64
 	if err == nil {
-		f.sent = append(f.sent, sentMessage{ChatID: chatID, Msg: msg, ReplyTo: replyTo})
+		id = int64(f.attempts)
+		f.sent = append(f.sent, sentMessage{ID: id, ChatID: chatID, Msg: msg, ReplyTo: replyTo})
 	}
 	f.mu.Unlock()
 	if hook != nil {
 		hook()
 	}
-	return err
+	return id, err
 }
 
 func (f *fakeTelegram) sentMessages() []sentMessage {

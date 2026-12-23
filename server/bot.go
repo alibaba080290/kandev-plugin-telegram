@@ -38,6 +38,8 @@ type bot struct {
 	// notifyMu serialises notify_user calls so two calls with one key cannot
 	// both find no record and both send.
 	notifyMu sync.Mutex
+	// feedbackMu serialises changes to feedback records, indexes, and reservations.
+	feedbackMu sync.Mutex
 	// stepsMu serialises read-modify-write of the last-seen column log.
 	stepsMu sync.Mutex
 	// mutedMu serialises read-modify-write of the muted task list.

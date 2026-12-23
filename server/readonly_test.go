@@ -39,4 +39,24 @@ func TestTelegramTaskWorkflowsAreReadOnly(t *testing.T) {
 	require.Len(t, tg.sentMessages(), before+1)
 	result := invoke(t, p, notifyRequest(notifyArgsMap("Vérification terminée.", "fixture:1")))
 	require.Equal(t, "delivered", result["status"])
+
+	button := callFeedback(t, p, requestFeedbackTool, feedbackRequestArgs("readonly-button")).StructuredContent
+	require.Equal(t, "delivered", button["status"])
+	sent := tg.sentMessages()
+	last := sent[len(sent)-1]
+	for _, option := range last.Msg.Buttons {
+		if option.Data != "" {
+			require.Equal(t, "Avis enregistré (consultatif).", feedbackPress(t, b, tg, last.ID, 42, 42, "private", option.Data, option.Data))
+			break
+		}
+	}
+	text := callFeedback(t, p, requestFeedbackTool, feedbackRequestArgs("readonly-text")).StructuredContent
+	require.Equal(t, "delivered", text["status"])
+	b.handleUpdate(ctx, privateText(21, 42, text["reply_code"].(string)+" Avis factice"))
+	for _, req := range []map[string]any{button, text} {
+		input := map[string]any{"request_id": req["request_id"]}
+		require.Equal(t, "answered", callFeedback(t, p, readFeedbackTool, input).StructuredContent["state"])
+		require.Equal(t, "delivered", callFeedback(t, p, ackFeedbackTool, input).StructuredContent["status"])
+	}
+
 }

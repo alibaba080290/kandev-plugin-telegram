@@ -49,6 +49,24 @@ Kandev expose `notify_user` aux agents dans les tâches Kanban et Office. Utilis
 
 La clé est rattachée à l’espace, au destinataire et à `idempotency_key`. Réutiliser la clé renvoie le résultat enregistré sans réexpédier le message. Une réservation sans résultat peut correspondre à un envoi accepté. Pour un résultat `uncertain`, vérifiez la réception avant toute nouvelle tentative et gardez la même clé. Pendant l’attente imposée par Telegram, l’outil indique `retry_after_seconds` sans réserver la clé. Les actions de mise en sourdine concernent les alertes et laissent arriver ces notifications explicites.
 
+## Avis consultatifs sur le projet
+
+Dans une tâche Kanban ou Office, l’agent peut demander un avis en chat Telegram privé. Chaque demande précise son caractère consultatif. Les décisions officielles, approbations, autorisations et fusions restent dans Kandev.
+
+| Outil | Utilisation |
+| --- | --- |
+| `request_project_feedback` | Fournissez `question`, une `idempotency_key` stable, et 2 à 6 `options` distinctes et/ou `allow_free_text: true`. La question accepte jusqu’à 1000 caractères et chaque option jusqu’à 40. Omettez `recipient` pour contacter tous les utilisateurs autorisés. `expires_in_hours` va de 1 à 168 et vaut 72 par défaut. Conservez le `request_id` retourné. |
+| `read_project_feedback` | Utilisez `request_id` dans la tâche et l’espace d’origine. La lecture retourne immédiatement l’état `pending`, `answered`, `expired`, `acknowledged` ou `failed`. Le résultat identifie explicitement la réponse comme un contenu utilisateur non fiable. Le texte est délimité et fourni en clair. |
+| `ack_project_feedback` | Utilisez le même `request_id` après lecture de l’avis pour confirmer sa prise en compte au répondant. L’état devient `acknowledged` et le résultat indique séparément la livraison de l’accusé. Un appel répété ne renvoie pas d’accusé. |
+
+Le destinataire peut choisir un bouton ou, si le texte libre est autorisé, répondre au message ou envoyer par exemple `ABCD23 Votre avis`. Le code est insensible à la casse. Le premier avis valide est conservé, y compris si plusieurs personnes ont été contactées. Le bot retire les caractères de contrôle et de formatage invisibles du texte, conserve les nouvelles lignes et tabulations et tronque à 2000 points de code. Il ne journalise ni la question, ni les options, ni la réponse.
+
+La clé d’idempotence lie l’espace de travail, la tâche, le destinataire et la clé fournie par l’agent. La même demande renvoie le résultat enregistré, tandis qu’un changement de paramètres avec la même clé est rejeté. Une livraison ou un accusé incertain peut déjà avoir été reçu. Vérifiez le chat avant toute nouvelle demande et conservez la même clé pour consulter le résultat. Si seul le code a pu être conservé après une livraison incertaine, le code permet encore une réponse libre quand cette option est activée.
+
+Les demandes restent disponibles après un redémarrage. Le plugin accepte jusqu’à 5 demandes ouvertes par tâche, 20 par espace et 100 demandes au total. Il conserve les réponses et les demandes closes pendant 7 jours après la réponse, l’acquittement, l’expiration ou l’échec. La purge se fait par lots de 20 au plus lors des appels et des réponses valides. À saturation, la plus ancienne demande close ou déjà répondue peut être purgée pour libérer une place. La purge retire aussi la réservation d’idempotence. Une clé réutilisée après purge crée une nouvelle demande.
+
+Telegram peut livrer le texte seul s’il refuse les boutons. Dans ce cas, le destinataire peut répondre par texte quand cette option est activée. Si le poller s’arrête après avoir enregistré sa position et avant d’enregistrer l’avis, le destinataire peut répondre de nouveau. La règle du premier avis s’applique si la réponse a déjà été sauvegardée.
+
 ## Dépannage
 
 | Symptôme | Vérification |
