@@ -11,7 +11,7 @@ import (
 
 // Bot messages are plain text (no parse_mode), so titles never need escaping.
 const (
-	maxMessageRunes    = 4096 // Telegram's sendMessage text limit
+	maxMessageUnits    = 4096 // conservative limit in UTF-16 code units
 	maxButtons         = 10
 	maxButtonTextRunes = 40
 	maxTitleRunes      = 120
@@ -32,13 +32,13 @@ const (
 )
 
 var alertLabels = map[alertKind]string{
-	alertPermission:    "Needs permission",
-	alertClarification: "Has a question",
-	alertCompleted:     "Finished",
-	alertFailed:        "Failed",
-	alertReview:        "Waiting for review",
-	alertMoved:         "Moved",
-	alertRunning:       "Running",
+	alertPermission:    "Autorisation demandée",
+	alertClarification: "Question en attente",
+	alertCompleted:     "Terminée",
+	alertFailed:        "Échec",
+	alertReview:        "En attente de revue",
+	alertMoved:         "Changement de colonne",
+	alertRunning:       "En cours",
 }
 
 // alert is one thing worth telling the allowed users about.
@@ -120,21 +120,21 @@ func interactionAlert(in pluginsdk.Interaction, taskTitle string) alert {
 func formatAlerts(alerts []alert, base string) outMessage {
 	if len(alerts) == 1 {
 		a := alerts[0]
-		text := alertLabels[a.Kind] + ": " + truncateRunes(a.TaskTitle, maxTitleRunes)
+		text := alertLabels[a.Kind] + " : " + truncateRunes(a.TaskTitle, maxTitleRunes)
 		if a.Detail != "" {
 			text += "\n" + truncateRunes(a.Detail, maxDetailRunes)
 		}
-		buttons := append([]linkButton{{Text: "Open task", URL: taskURL(base, a.TaskID)}}, taskActions(a.TaskID, a.Kind)...)
-		return outMessage{Text: capMessage(text), Buttons: buttons}
+		link := taskURL(base, a.TaskID)
+		return outMessage{Text: capMessage(text), Buttons: taskMessageButtons(a.TaskID, link)}
 	}
 
-	lines := []string{fmt.Sprintf("%d updates from kandev:", len(alerts))}
+	lines := []string{fmt.Sprintf("%d mises à jour Kandev", len(alerts))}
 	for i, a := range alerts {
 		if i == maxListedAlerts {
-			lines = append(lines, fmt.Sprintf("and %d more", len(alerts)-maxListedAlerts))
+			lines = append(lines, fmt.Sprintf("… et %d de plus", len(alerts)-maxListedAlerts))
 			break
 		}
-		line := "- " + alertLabels[a.Kind] + ": " + truncateRunes(a.TaskTitle, maxTitleRunes)
+		line := "- " + alertLabels[a.Kind] + " : " + truncateRunes(a.TaskTitle, maxTitleRunes)
 		if a.Detail != "" {
 			line += ". " + truncateRunes(a.Detail, maxDetailRunes)
 		}
@@ -155,12 +155,35 @@ func taskButtons(alerts []alert, base string) []linkButton {
 			continue
 		}
 		seen[a.TaskID] = true
-		buttons = append(buttons, linkButton{Text: truncateRunes(a.TaskTitle, maxButtonTextRunes), URL: taskURL(base, a.TaskID)})
+		if link := taskURL(base, a.TaskID); link != "" {
+			buttons = append(buttons, linkButton{Text: truncateRunes(a.TaskTitle, maxButtonTextRunes), URL: link})
+		}
 	}
 	return buttons
 }
 
+func taskMessageButtons(taskID, link string) []linkButton {
+	return append(openTaskButtons(link), taskActions(taskID)...)
+}
+
+func openTaskButtons(link string) []linkButton {
+	if link == "" {
+		return nil
+	}
+	return []linkButton{{Text: "Ouvrir la tâche", URL: link}}
+}
+
+func kandevFooter(link string) string {
+	if link == "" {
+		return ""
+	}
+	return "Kandev : " + link
+}
+
 func taskURL(base, taskID string) string {
+	if base == "" || taskID == "" {
+		return ""
+	}
 	return strings.TrimRight(base, "/") + "/t/" + url.PathEscape(taskID)
 }
 
@@ -178,7 +201,46 @@ func truncateRunes(s string, max int) string {
 }
 
 func capMessage(text string) string {
-	return truncateRunes(text, maxMessageRunes)
+	return capMessageWithFooter(text, "")
+}
+
+// The footer contains a link built from the plugin configuration. Reserve
+// space for it before truncating the message body.
+func capMessageWithFooter(text, footer string) string {
+	if footer != "" {
+		footer = "\n" + footer
+	}
+	const marker = "\n… [message tronqué, voir Kandev]"
+	footerUnits := messageUnits(footer)
+	if messageUnits(text)+footerUnits <= maxMessageUnits {
+		return text + footer
+	}
+	if footerUnits+messageUnits(marker) >= maxMessageUnits {
+		footer = ""
+		footerUnits = 0
+	}
+	budget := maxMessageUnits - messageUnits(marker) - footerUnits
+	for i, r := range text {
+		budget--
+		if r > 0xFFFF {
+			budget--
+		}
+		if budget < 0 {
+			return text[:i] + marker + footer
+		}
+	}
+	return text + marker + footer
+}
+
+func messageUnits(text string) int {
+	units := 0
+	for _, r := range text {
+		units++
+		if r > 0xFFFF {
+			units++
+		}
+	}
+	return units
 }
 
 func firstLine(s string) string {

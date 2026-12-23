@@ -2,15 +2,14 @@
 # Makefile BIN and the id passed to window.registerKandevPlugin in ui/bundle.js.
 id: "kandev-plugin-telegram"
 api_version: 1
-version: "0.1.6"
+version: "0.2.0"
 display_name: "Telegram"
-description: "Telegram bot for kandev: alerts with task links when an agent waits on a human or a task ends, Mute and Done buttons, /new to file a task through a triage agent, /status, /task, quiet hours, and a notify_user tool agents can call."
+description: "Consultez les tâches Kandev dans Telegram et recevez des alertes configurables. Les agents peuvent envoyer un message avec notify_user."
 author: "scottof"
 categories: ["connector"]
 
-# Oldest release with every host API this plugin calls: ListPending (0.92.0)
-# and UtilityAgentOptions.ProfileID (0.95.0). The check is skipped on hosts
-# built from a git checkout.
+# ListPending is available from 0.92.0. Keep the existing minimum until
+# compatibility with older hosts has been verified.
 min_kandev_version: "0.95.0"
 
 runtime:
@@ -30,19 +29,17 @@ capabilities:
   # ListPending check.
   events: ["task.state_changed", "task.created", "task.updated", "task.moved", "session.pending_action_changed"]
   state: true
-  agent_invoke: true
   api_read: ["workspaces", "workflows", "repositories", "tasks", "interactions"]
-  api_write: ["tasks"]
 
 # Called only by the settings card through host.api.fetch. Manifest actions
 # need a workspace, task or repository scope, which the settings page lacks.
 webhooks:
   - key: "status"
-    description: "Bot connection status for the settings card."
+    description: "État de la connexion Telegram pour la carte de réglages."
     method: "GET"
     access: "authenticated"
   - key: "test"
-    description: "Checks the token and sends a test message to the allowed users."
+    description: "Vérifie le jeton et envoie un message de test aux utilisateurs autorisés."
     method: "POST"
     access: "authenticated"
 
@@ -98,56 +95,47 @@ config_schema:
   properties:
     bot_token:
       type: string
-      title: "Bot token"
-      description: "Token from @BotFather. Stored in kandev's encrypted vault."
+      title: "Jeton du bot"
+      description: "Jeton fourni par @BotFather, conservé dans le coffre chiffré de Kandev."
       secret: true
     allowed_user_ids:
       type: string
-      title: "Allowed Telegram user ids"
-      description: "Comma-separated numeric user ids. Messages from anyone else are ignored. Empty means the bot answers nobody."
+      title: "Utilisateurs Telegram autorisés"
+      description: "Identifiants numériques séparés par des virgules. Le bot répond uniquement à ces utilisateurs en chat privé. Une liste vide désactive les réponses."
     kandev_url:
       type: string
-      title: "kandev URL"
-      description: "Base URL your phone uses to open kandev, for example a Tailscale address. Used only to build links."
-    triage_agent_profile:
-      type: string
-      format: agent-profile
-      title: "Triage agent profile"
-      description: "Agent profile /new uses to place a task. Not set uses the default from Settings > Utility Agents, or, when that is not set either and there is only one workspace, that workspace's default agent."
-    start_agent:
-      type: boolean
-      title: "Start an agent on tasks filed with /new"
-      default: false
+      title: "URL Kandev"
+      description: "URL facultative, accessible depuis le téléphone, pour ouvrir les liens Kandev."
     alert_interactions:
       type: boolean
-      title: "Alert when an agent waits for permission or an answer"
+      title: "Alerter quand un agent attend une autorisation ou une réponse"
       default: true
     alert_completed:
       type: boolean
-      title: "Alert when a task is completed"
+      title: "Alerter quand une tâche est terminée"
       default: true
     alert_failed:
       type: boolean
-      title: "Alert when a task fails to start"
+      title: "Alerter quand une tâche ne démarre pas"
       default: true
     alert_review:
       type: boolean
-      title: "Alert when a task moves to review (after every agent turn)"
+      title: "Alerter quand une tâche entre en revue après un tour d’agent"
       default: false
     alert_column_moves:
       type: boolean
-      title: "Alert when a task changes column (board moves and the moves kandev makes after an agent turn)"
+      title: "Alerter quand une tâche change de colonne"
       default: false
     quiet_hours:
       type: string
-      title: "Quiet hours"
-      description: "Hold alerts during this window and send them as one batch when it ends, for example 22:00-07:00. Empty means off."
+      title: "Heures calmes"
+      description: "Diffère les alertes jusqu’à la fin du créneau indiqué, par exemple 22:00-07:00. Laissez vide pour désactiver."
     timezone:
       type: string
-      title: "Time zone for quiet hours"
-      description: "IANA time zone name, for example Europe/Amsterdam."
+      title: "Fuseau des fiches et des heures calmes"
+      description: "Nom de fuseau IANA, par exemple Europe/Amsterdam."
       default: "Europe/Amsterdam"
     alert_workflows:
       type: string
-      title: "Alert only for these workflows"
-      description: "Comma-separated workflow names, for example Solo Dev, Shape Up. Empty means every workflow. Applies to alerts, not to /status."
+      title: "Limiter les alertes à ces workflows"
+      description: "Noms séparés par des virgules. Une liste vide couvre tous les workflows. Ce filtre concerne les alertes. /status reste global."

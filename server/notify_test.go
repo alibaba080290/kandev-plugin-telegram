@@ -53,8 +53,8 @@ func TestNotify_DeliversToAllAllowedUsersWithTaskLink(t *testing.T) {
 	sent := tg.sentMessages()
 	require.Len(t, sent, 2)
 	for _, m := range sent {
-		require.Equal(t, "Deploy finished, 3 tests skipped.\n\nFrom task: Fix login", m.Msg.Text)
-		require.Equal(t, []linkButton{{Text: "Open task", URL: testBase + "/t/task-1"}}, m.Msg.Buttons)
+		require.Equal(t, "Deploy finished, 3 tests skipped.\n\nTâche : Fix login\nKandev : "+testBase+"/t/task-1", m.Msg.Text)
+		require.Equal(t, []linkButton{{Text: "Ouvrir la tâche", URL: testBase + "/t/task-1"}}, m.Msg.Buttons)
 	}
 }
 

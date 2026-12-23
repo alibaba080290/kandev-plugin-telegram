@@ -5,7 +5,7 @@ import (
 	"unicode"
 )
 
-// command is a parsed bot command such as "/new Fix the login page".
+// command is a parsed bot command such as "/task exemple".
 type command struct {
 	Name string
 	Args string
@@ -35,10 +35,11 @@ func parseCommand(text, botUsername string) (command, bool) {
 	return command{Name: strings.ToLower(name), Args: strings.TrimSpace(rest)}, true
 }
 
-const helpText = "Commands:\n" +
-	"/new <text>: file a task in kandev through the triage agent. Reply to a message to add it as context.\n" +
-	"/status: list running tasks and agents waiting on you.\n" +
-	"/task <words>: find a task by title.\n" +
-	"/mute <words>: stop alerts for a task. /unmute lists muted tasks.\n\n" +
-	"Alerts for agents waiting on you and finished tasks arrive here on their own. " +
-	"An alert about one task has Mute and Done buttons."
+const helpText = "Commandes Telegram\n" +
+	"/status : Voir les tâches en cours et les demandes en attente.\n" +
+	"/task <mots> : Chercher une tâche par son titre.\n" +
+	"/mute <mots> : Mettre une tâche en sourdine.\n" +
+	"/unmute : Lister les tâches en sourdine. Ajoutez des mots du titre ou all pour rétablir les alertes.\n" +
+	"/aide ou /help : Afficher cette aide.\n\n" +
+	"Les fiches et les alertes individuelles proposent Actualiser, Muter et Ouvrir la tâche si le lien est configuré. " +
+	"Les demandes officielles se traitent dans Kandev."

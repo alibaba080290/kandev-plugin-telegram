@@ -97,31 +97,12 @@ type fakeData struct {
 	listTasksErr   error
 	lastTaskFilter pluginsdk.TaskFilter
 	taskListCalls  int
+	taskGetCalls   int
+	getTaskErr     map[string]error
 
-	workspaces   []pluginsdk.Workspace
-	workflows    []pluginsdk.Workflow
-	steps        map[string][]pluginsdk.WorkflowStep
-	repositories []pluginsdk.Repository
-	created      []pluginsdk.CreateTaskInput
-	createErr    error
-	// createdState is the state Create reports, as a step that completes
-	// tasks would.
-	createdState string
-	// onCreate runs inside Create, with the data lock held.
-	onCreate func()
-	moves    []pluginsdk.MoveTaskInput
-	moveErr  error
-
-	agentReply   string
-	agentErr     error
-	agentPrompts []string
-	agentOptions []pluginsdk.UtilityAgentOptions
-	// agentErrByProfile fails calls for one profile id ("" is a call without
-	// a profile, which kandev resolves to its utility default).
-	agentErrByProfile map[string]error
-	agentProfileCalls []string
-	// onAgentInvoke runs inside InvokeUtilityAgent, with the data lock held.
-	onAgentInvoke func()
+	workspaces []pluginsdk.Workspace
+	workflows  []pluginsdk.Workflow
+	steps      map[string][]pluginsdk.WorkflowStep
 }
 
 func (h *fakeHost) data() *fakeData { return h.d }
@@ -146,28 +127,8 @@ func (h *fakeHost) Workspaces() pluginsdk.WorkspaceReader { return &fakeWorkspac
 
 func (h *fakeHost) Workflows() pluginsdk.WorkflowReader { return &fakeWorkflows{d: h.data()} }
 
-func (h *fakeHost) Repositories() pluginsdk.RepositoryReader {
-	return &fakeRepositories{d: h.data()}
-}
-
-func (h *fakeHost) InvokeUtilityAgent(_ context.Context, prompt string, options ...pluginsdk.UtilityAgentOptions) (string, error) {
-	d := h.data()
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.agentPrompts = append(d.agentPrompts, prompt)
-	d.agentOptions = append(d.agentOptions, options...)
-	profileID := ""
-	if len(options) > 0 {
-		profileID = options[0].ProfileID
-	}
-	d.agentProfileCalls = append(d.agentProfileCalls, profileID)
-	if d.onAgentInvoke != nil {
-		d.onAgentInvoke()
-	}
-	if err, ok := d.agentErrByProfile[profileID]; ok {
-		return "", err
-	}
-	return d.agentReply, d.agentErr
+func (h *fakeHost) InvokeUtilityAgent(context.Context, string, ...pluginsdk.UtilityAgentOptions) (string, error) {
+	panic("unexpected Host.InvokeUtilityAgent")
 }
 
 type fakeWorkspaces struct {
@@ -204,23 +165,6 @@ func (f *fakeWorkflows) ListSteps(_ context.Context, workflowID string) ([]plugi
 	return append([]pluginsdk.WorkflowStep(nil), f.d.steps[workflowID]...), nil
 }
 
-type fakeRepositories struct {
-	pluginsdk.RepositoryReader
-	d *fakeData
-}
-
-func (f *fakeRepositories) List(_ context.Context, workspaceID string, _ pluginsdk.Page) ([]pluginsdk.Repository, *pluginsdk.PageInfo, error) {
-	f.d.mu.Lock()
-	defer f.d.mu.Unlock()
-	var out []pluginsdk.Repository
-	for _, r := range f.d.repositories {
-		if r.WorkspaceID == workspaceID {
-			out = append(out, r)
-		}
-	}
-	return out, &pluginsdk.PageInfo{}, nil
-}
-
 func (h *fakeHost) Interactions() pluginsdk.InteractionAccessor {
 	return &fakeInteractions{d: h.data()}
 }
@@ -233,6 +177,10 @@ type fakeTasks struct {
 func (f *fakeTasks) Get(_ context.Context, id string) (*pluginsdk.Task, error) {
 	f.d.mu.Lock()
 	defer f.d.mu.Unlock()
+	f.d.taskGetCalls++
+	if err := f.d.getTaskErr[id]; err != nil {
+		return nil, err
+	}
 	for _, t := range f.d.tasks {
 		if t.ID == id {
 			t := t
@@ -272,29 +220,16 @@ func (f *fakeTasks) List(_ context.Context, filter pluginsdk.TaskFilter, page pl
 	return out, info, nil
 }
 
-func (f *fakeTasks) Create(_ context.Context, in pluginsdk.CreateTaskInput) (*pluginsdk.Task, error) {
-	f.d.mu.Lock()
-	defer f.d.mu.Unlock()
-	if f.d.createErr != nil {
-		return nil, f.d.createErr
-	}
-	f.d.created = append(f.d.created, in)
-	task := pluginsdk.Task{ID: "task-new", Identifier: "KAN-7", Title: in.Title, WorkspaceID: in.WorkspaceID, WorkflowID: in.WorkflowID, State: f.d.createdState}
-	f.d.tasks = append(f.d.tasks, task)
-	if f.d.onCreate != nil {
-		f.d.onCreate()
-	}
-	return &task, nil
+func (f *fakeTasks) Create(context.Context, pluginsdk.CreateTaskInput) (*pluginsdk.Task, error) {
+	panic("unexpected Tasks.Create")
 }
 
-func (f *fakeTasks) Move(_ context.Context, in pluginsdk.MoveTaskInput) (*pluginsdk.MoveTaskOutcome, error) {
-	f.d.mu.Lock()
-	defer f.d.mu.Unlock()
-	if f.d.moveErr != nil {
-		return nil, f.d.moveErr
-	}
-	f.d.moves = append(f.d.moves, in)
-	return &pluginsdk.MoveTaskOutcome{Transitioned: true}, nil
+func (f *fakeTasks) Update(context.Context, pluginsdk.UpdateTaskInput) (*pluginsdk.Task, error) {
+	panic("unexpected Tasks.Update")
+}
+
+func (f *fakeTasks) Move(context.Context, pluginsdk.MoveTaskInput) (*pluginsdk.MoveTaskOutcome, error) {
+	panic("unexpected Tasks.Move")
 }
 
 type fakeInteractions struct {
@@ -303,12 +238,18 @@ type fakeInteractions struct {
 }
 
 // ListPending pages with the cursor holding the next index.
-func (f *fakeInteractions) ListPending(_ context.Context, _ pluginsdk.InteractionFilter, page pluginsdk.Page) ([]pluginsdk.Interaction, *pluginsdk.PageInfo, error) {
+func (f *fakeInteractions) ListPending(_ context.Context, filter pluginsdk.InteractionFilter, page pluginsdk.Page) ([]pluginsdk.Interaction, *pluginsdk.PageInfo, error) {
 	f.d.mu.Lock()
 	defer f.d.mu.Unlock()
 	f.d.listCalls++
 	if f.d.listPendingErr != nil {
 		return nil, nil, f.d.listPendingErr
+	}
+	var pending []pluginsdk.Interaction
+	for _, item := range f.d.pending {
+		if len(filter.TaskIDs) == 0 || slices.Contains(filter.TaskIDs, item.TaskID) {
+			pending = append(pending, item)
+		}
 	}
 	start := 0
 	if page.Cursor != "" {
@@ -316,18 +257,18 @@ func (f *fakeInteractions) ListPending(_ context.Context, _ pluginsdk.Interactio
 	}
 	limit := int(page.Limit)
 	if limit <= 0 {
-		limit = len(f.d.pending)
+		limit = len(pending)
 	}
 	end := start + limit
-	if end > len(f.d.pending) {
-		end = len(f.d.pending)
+	if end > len(pending) {
+		end = len(pending)
 	}
 	info := &pluginsdk.PageInfo{}
-	if end < len(f.d.pending) {
+	if end < len(pending) {
 		info.HasMore = true
 		info.NextCursor = strconv.Itoa(end)
 	}
-	return append([]pluginsdk.Interaction(nil), f.d.pending[start:end]...), info, nil
+	return append([]pluginsdk.Interaction(nil), pending[start:end]...), info, nil
 }
 
 // fakeClock records sleeps instead of waiting, and advances Now by each sleep.
@@ -391,8 +332,6 @@ type fakeTelegram struct {
 	hold               time.Duration
 	onSend             func()
 	onDrained          func()
-	reactions          []fakeReaction
-	reactionErr        error
 	// sendErrWithLinks fails only messages that carry URL buttons, the way
 	// Telegram refuses links to localhost but accepts action buttons.
 	sendErrWithLinks error
@@ -403,11 +342,6 @@ type fakeTelegram struct {
 
 type fakeAnswer struct {
 	CallbackID, Text string
-}
-
-type fakeReaction struct {
-	ChatID, MessageID int64
-	Emoji             string
 }
 
 type fakeUpdatesResult struct {
@@ -537,13 +471,6 @@ func (f *fakeTelegram) setHold(d time.Duration) {
 	f.hold = d
 }
 
-func (f *fakeTelegram) SetReaction(_ context.Context, chatID, messageID int64, emoji string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.reactions = append(f.reactions, fakeReaction{ChatID: chatID, MessageID: messageID, Emoji: emoji})
-	return f.reactionErr
-}
-
 func (f *fakeTelegram) AnswerCallback(_ context.Context, callbackID, text string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -562,12 +489,6 @@ func (f *fakeTelegram) sentAnswers() []fakeAnswer {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]fakeAnswer(nil), f.answers...)
-}
-
-func (f *fakeTelegram) sentReactions() []fakeReaction {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return append([]fakeReaction(nil), f.reactions...)
 }
 
 func (f *fakeTelegram) HoldRemaining() time.Duration {

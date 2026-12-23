@@ -7,21 +7,21 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // config is the operator settings from manifest.yaml's config_schema. kandev
 // restarts the plugin when they are saved, so it is read once at startup.
 type config struct {
-	BotToken           string
-	AllowedUserIDs     []int64
-	KandevURL          string
-	TriageAgentProfile string
-	StartAgent         bool
-	AlertInteractions  bool
-	AlertCompleted     bool
-	AlertFailed        bool
-	AlertReview        bool
-	AlertColumnMoves   bool
+	BotToken          string
+	AllowedUserIDs    []int64
+	KandevURL         string
+	TaskTimezone      *time.Location
+	AlertInteractions bool
+	AlertCompleted    bool
+	AlertFailed       bool
+	AlertReview       bool
+	AlertColumnMoves  bool
 	// QuietHours is nil when quiet hours are off.
 	QuietHours *quietHours
 	// AlertWorkflows are lowercased workflow names; empty means all.
@@ -32,14 +32,12 @@ type config struct {
 // because a field the operator never saved is absent from the map.
 func loadConfig(raw map[string]any) (config, error) {
 	cfg := config{
-		BotToken:           configString(raw, "bot_token"),
-		TriageAgentProfile: configString(raw, "triage_agent_profile"),
-		StartAgent:         configBool(raw, "start_agent", false),
-		AlertInteractions:  configBool(raw, "alert_interactions", true),
-		AlertCompleted:     configBool(raw, "alert_completed", true),
-		AlertFailed:        configBool(raw, "alert_failed", true),
-		AlertReview:        configBool(raw, "alert_review", false),
-		AlertColumnMoves:   configBool(raw, "alert_column_moves", false),
+		BotToken:          configString(raw, "bot_token"),
+		AlertInteractions: configBool(raw, "alert_interactions", true),
+		AlertCompleted:    configBool(raw, "alert_completed", true),
+		AlertFailed:       configBool(raw, "alert_failed", true),
+		AlertReview:       configBool(raw, "alert_review", false),
+		AlertColumnMoves:  configBool(raw, "alert_column_moves", false),
 	}
 
 	ids, err := parseUserIDs(configString(raw, "allowed_user_ids"))
@@ -54,11 +52,18 @@ func loadConfig(raw map[string]any) (config, error) {
 	}
 	cfg.KandevURL = base
 
-	quiet, err := parseQuietHours(configString(raw, "quiet_hours"), configString(raw, "timezone"))
-	if err != nil {
-		return config{}, err
+	timezone := configString(raw, "timezone")
+	if timezone == "" {
+		timezone = defaultTimezone
 	}
-	cfg.QuietHours = quiet
+	cfg.TaskTimezone, _ = time.LoadLocation(timezone)
+	if value := configString(raw, "quiet_hours"); value != "" {
+		quiet, err := parseQuietHours(value, timezone)
+		if err != nil {
+			return config{}, err
+		}
+		cfg.QuietHours = quiet
+	}
 	cfg.AlertWorkflows = parseWorkflowFilter(configString(raw, "alert_workflows"))
 	return cfg, nil
 }
@@ -68,9 +73,6 @@ func (c config) missingSettings() []string {
 	var missing []string
 	if c.BotToken == "" {
 		missing = append(missing, "bot_token")
-	}
-	if c.KandevURL == "" {
-		missing = append(missing, "kandev_url")
 	}
 	return missing
 }
@@ -98,7 +100,7 @@ func parseUserIDs(raw string) ([]int64, error) {
 		if err != nil || id <= 0 {
 			// Never echo the entry: a bot token pasted here by mistake would
 			// reach the settings card and bot_status.
-			return nil, fmt.Errorf("allowed_user_ids: entry %d is not a numeric Telegram user id", entry)
+			return nil, fmt.Errorf("allowed_user_ids: l’entrée %d doit être un identifiant Telegram numérique", entry)
 		}
 		if !seen[id] {
 			seen[id] = true
@@ -117,19 +119,19 @@ func parseKandevURL(raw string) (string, error) {
 	u, err := url.Parse(raw)
 	switch {
 	case err != nil:
-		return "", errors.New("kandev_url: is not a valid URL, use one such as https://kandev.example")
+		return "", errors.New("kandev_url: saisissez une URL valide, par exemple https://kandev.example")
 	case u.Scheme != "http" && u.Scheme != "https":
-		return "", errors.New("kandev_url: the scheme must be http or https, such as https://kandev.example")
+		return "", errors.New("kandev_url: utilisez http ou https, par exemple https://kandev.example")
 	case u.Host == "":
-		return "", errors.New("kandev_url: must include a host, such as https://kandev.example")
+		return "", errors.New("kandev_url: indiquez un hôte, par exemple https://kandev.example")
 	// Credentials would end up in every alert button; a query or fragment
 	// would break the /t/<id> links appended to the base.
 	case u.User != nil:
-		return "", errors.New("kandev_url: must not contain a user name or password")
+		return "", errors.New("kandev_url: retirez le nom d’utilisateur et le mot de passe")
 	case u.RawQuery != "" || u.ForceQuery:
-		return "", errors.New("kandev_url: must not contain a query string")
+		return "", errors.New("kandev_url: retirez les paramètres de requête")
 	case u.Fragment != "" || strings.Contains(raw, "#"):
-		return "", errors.New("kandev_url: must not contain a fragment")
+		return "", errors.New("kandev_url: retirez le fragment")
 	}
 	return strings.TrimRight(raw, "/"), nil
 }
@@ -146,7 +148,7 @@ func (c config) warnings() []string {
 	}
 	host := u.Hostname()
 	if ip := net.ParseIP(host); strings.EqualFold(host, "localhost") || (ip != nil && ip.IsLoopback()) {
-		return []string{"kandev_url points at this computer, so links will not open on a phone and Telegram may refuse the alert buttons. Use an address the phone can reach, such as a Tailscale name."}
+		return []string{"kandev_url pointe vers cet ordinateur. Utilisez une adresse accessible depuis le téléphone pour ouvrir les liens."}
 	}
 	return nil
 }

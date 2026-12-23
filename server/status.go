@@ -18,7 +18,8 @@ const (
 // statusEntry is one /status line; At orders the list newest first.
 type statusEntry struct {
 	alert
-	At string
+	At    string
+	Place string
 }
 
 // statusMessage lists running tasks and pending interactions. A source that
@@ -30,9 +31,11 @@ func (b *bot) statusMessage(ctx context.Context) outMessage {
 
 	tasks, _, err := b.host.Tasks().List(ctx, pluginsdk.TaskFilter{States: []string{"IN_PROGRESS"}}, pluginsdk.Page{Limit: statusTaskLimit})
 	if err != nil {
-		notes = append(notes, "Could not read running tasks.")
+		notes = append(notes, "Impossible de consulter les tâches en cours.")
 	}
+	tasksByID := make(map[string]*pluginsdk.Task)
 	for _, t := range tasks {
+		tasksByID[t.ID] = &t
 		title := t.Title
 		if title == "" {
 			title = untitledTask
@@ -43,16 +46,42 @@ func (b *bot) statusMessage(ctx context.Context) outMessage {
 
 	pending, err := b.pendingInteractions(ctx)
 	if err != nil {
-		notes = append(notes, "Could not read agents waiting on you.")
+		notes = append(notes, "Impossible de consulter les demandes en attente.")
 	}
-	titles := map[string]string{}
 	for _, in := range pending {
-		entries = append(entries, statusEntry{alert: interactionAlert(in, b.taskTitle(ctx, in.TaskID, titles)), At: in.CreatedAt})
+		entries = append(entries, statusEntry{alert: interactionAlert(in, untitledTask), At: in.CreatedAt})
 		waiting++
 	}
 
-	msg := formatStatus(entries, waiting, running, b.cfg.KandevURL, notes...)
-	if extra := b.statusExtras(ctx); len(extra) > 0 {
+	entries = sortedStatus(entries)
+	names := newTaskNames(b.host)
+	for i := range entries[:min(len(entries), maxStatusLines)] {
+		e := &entries[i]
+		task, found := tasksByID[e.TaskID]
+		if !found && e.TaskID != "" {
+			task, _ = b.host.Tasks().Get(ctx, e.TaskID)
+			tasksByID[e.TaskID] = task
+		}
+		if task == nil {
+			continue
+		}
+		e.TaskTitle = taskLabel(task)
+		workspace, workflow, column := names.place(ctx, *task)
+		var place []string
+		for _, name := range []string{workspace, workflow, column} {
+			if name != "" {
+				place = append(place, truncateRunes(firstLine(name), 50))
+			}
+		}
+		e.Place = strings.Join(place, " · ")
+	}
+
+	extra := b.statusExtras(ctx)
+	if len(entries) > 0 {
+		return renderStatus(entries, waiting, running, b.cfg.KandevURL, append(notes, extra...)...)
+	}
+	msg := renderStatus(entries, waiting, running, b.cfg.KandevURL, notes...)
+	if len(extra) > 0 {
 		msg.Text = capMessage(msg.Text + "\n" + strings.Join(extra, "\n"))
 	}
 	return msg
@@ -62,14 +91,10 @@ func (b *bot) statusMessage(ctx context.Context) outMessage {
 func (b *bot) statusExtras(ctx context.Context) []string {
 	var extra []string
 	if muted, err := b.store.mutedTasks(ctx); err == nil && len(muted) > 0 {
-		noun := "tasks are"
-		if len(muted) == 1 {
-			noun = "task is"
-		}
-		extra = append(extra, fmt.Sprintf("%d %s muted. /unmute lists them.", len(muted), noun))
+		extra = append(extra, fmt.Sprintf("Tâches en sourdine : %d. Utilisez /unmute pour les afficher.", len(muted)))
 	}
 	if q := b.cfg.QuietHours; q.active(b.clock.Now()) {
-		extra = append(extra, fmt.Sprintf("Quiet hours until %02d:%02d: alerts are held until then.", q.end/60, q.end%60))
+		extra = append(extra, fmt.Sprintf("Les alertes sont différées jusqu’à %02d:%02d (heures calmes).", q.end/60, q.end%60))
 	}
 	return extra
 }
@@ -79,44 +104,56 @@ func (b *bot) pendingInteractions(ctx context.Context) ([]pluginsdk.Interaction,
 	if !ok {
 		return nil, fmt.Errorf("host has no interactions API")
 	}
-	return listAllPending(ctx, accessor)
+	items, _, err := listPending(ctx, accessor, pluginsdk.InteractionFilter{})
+	return items, err
 }
 
-func formatStatus(entries []statusEntry, waiting, running int, base string, notes ...string) outMessage {
-	inbox := linkButton{Text: "Open needs-you inbox", URL: inboxURL(base)}
+func renderStatus(entries []statusEntry, waiting, running int, base string, notes ...string) outMessage {
+	var inbox []linkButton
+	var footer string
+	if base != "" {
+		link := inboxURL(base)
+		inbox = []linkButton{{Text: "Ouvrir les demandes dans Kandev", URL: link}}
+		footer = "Demandes dans Kandev : " + link
+	}
 	if len(entries) == 0 {
-		text := "Nothing is running and no agent is waiting on you."
+		text := "Aucune tâche en cours ni demande en attente."
 		if len(notes) > 0 {
 			text = strings.Join(notes, "\n")
 		}
-		return outMessage{Text: text, Buttons: []linkButton{inbox}}
+		return outMessage{Text: text, Buttons: inbox}
 	}
 
-	sorted := append([]statusEntry(nil), entries...)
-	sort.SliceStable(sorted, func(i, j int) bool { return parseTime(sorted[i].At).After(parseTime(sorted[j].At)) })
-
-	lines := []string{fmt.Sprintf("Waiting on you: %d. Running: %d.", waiting, running)}
-	alerts := make([]alert, 0, len(sorted))
-	for i, e := range sorted {
+	lines := []string{fmt.Sprintf("Demandes en attente : %d. Tâches en cours : %d.", waiting, running)}
+	alerts := make([]alert, 0, len(entries))
+	for i, e := range entries {
 		if i == maxStatusLines {
-			lines = append(lines, fmt.Sprintf("and %d more", len(sorted)-maxStatusLines))
+			lines = append(lines, fmt.Sprintf("… et %d de plus", len(entries)-maxStatusLines))
 			break
 		}
-		line := "- " + alertLabels[e.Kind] + ": " + truncateRunes(e.TaskTitle, maxTitleRunes)
+		line := "- " + alertLabels[e.Kind] + " : " + truncateRunes(e.TaskTitle, maxTitleRunes)
 		if e.Detail != "" {
 			line += ". " + truncateRunes(e.Detail, maxDetailRunes)
+		}
+		if e.Place != "" {
+			line += " (" + e.Place + ")"
 		}
 		lines = append(lines, line)
 		alerts = append(alerts, e.alert)
 	}
 	lines = append(lines, notes...)
-	lines = append(lines, "Full list: "+inboxURL(base))
 
 	buttons := taskButtons(alerts, base)
 	if len(buttons) > maxButtons-1 {
 		buttons = buttons[:maxButtons-1]
 	}
-	return outMessage{Text: capMessage(strings.Join(lines, "\n")), Buttons: append(buttons, inbox)}
+	return outMessage{Text: capMessageWithFooter(strings.Join(lines, "\n"), footer), Buttons: append(buttons, inbox...)}
+}
+
+func sortedStatus(entries []statusEntry) []statusEntry {
+	sorted := append([]statusEntry(nil), entries...)
+	sort.SliceStable(sorted, func(i, j int) bool { return parseTime(sorted[i].At).After(parseTime(sorted[j].At)) })
+	return sorted
 }
 
 func parseTime(s string) time.Time {

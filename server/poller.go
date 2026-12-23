@@ -47,7 +47,7 @@ func (b *bot) pollLoop(ctx context.Context) {
 				return
 			}
 			b.updateStatus(ctx, func(st *botStatus) {
-				st.LastError = err.Error()
+				st.LastError = telegramNotice(err)
 				if isUnauthorized(err) {
 					st.Connected = false
 				}
@@ -70,8 +70,7 @@ func (b *bot) pollLoop(ctx context.Context) {
 }
 
 // loadOffset reads the stored offset, retrying with backoff. Polling from 0
-// instead would replay every unconfirmed update, and a replayed /new files a
-// duplicate task. ok is false only when ctx ends.
+// instead would replay every unconfirmed update. ok is false only when ctx ends.
 func (b *bot) loadOffset(ctx context.Context) (int64, bool) {
 	var wait backoff
 	for retried := false; ; retried = true {
@@ -86,7 +85,7 @@ func (b *bot) loadOffset(ctx context.Context) (int64, bool) {
 			return 0, false
 		}
 		log.Printf("telegram: %v", err)
-		b.updateStatus(ctx, func(st *botStatus) { st.LastError = err.Error() })
+		b.updateStatus(ctx, func(st *botStatus) { st.LastError = "Impossible de lire la position du poller." })
 		if b.clock.Sleep(ctx, wait.next()) != nil {
 			return 0, false
 		}
@@ -95,7 +94,7 @@ func (b *bot) loadOffset(ctx context.Context) (int64, bool) {
 
 // pollOnce fetches one batch and handles it. The offset is persisted before
 // each update is handled: a crash mid-command loses that command rather than
-// replaying it (a replayed /new would file a duplicate task).
+// replaying it.
 func (b *bot) pollOnce(ctx context.Context, offset int64) (int64, error) {
 	updates, err := b.tg.GetUpdates(ctx, offset, pollTimeoutSeconds)
 	if err != nil {
@@ -123,7 +122,7 @@ func (b *bot) handleUpdate(ctx context.Context, u tgUpdate) {
 		return
 	}
 	msg := u.Message
-	if msg == nil || msg.From == nil || msg.Chat.Type != "private" || !b.cfg.isAllowed(msg.From.ID) {
+	if msg == nil || !b.authorized(msg.From, &msg.Chat) {
 		return
 	}
 	cmd, ok := parseCommand(msg.Text, b.botUsername)
@@ -135,23 +134,18 @@ func (b *bot) handleUpdate(ctx context.Context, u tgUpdate) {
 		return
 	}
 	switch cmd.Name {
+	case "aide", "help":
+		b.reply(ctx, msg, outMessage{Text: helpText})
 	case "status":
 		b.beginCommand(ctx, msg, cmd.Name)
 		b.reply(ctx, msg, b.statusMessage(ctx))
 		b.endCommand(ctx)
 	case "new":
-		if cmd.Args == "" {
-			b.reply(ctx, msg, outMessage{Text: newUsage})
-			return
+		text := "La création de tâche depuis Telegram n’est pas disponible. Créez la tâche dans Kandev."
+		if b.cfg.KandevURL != "" {
+			text += "\nKandev : " + b.cfg.KandevURL
 		}
-		req := triageRequest{Sender: senderName(msg.From), Text: cmd.Args}
-		if msg.ReplyToMessage != nil {
-			req.ReplyContext = msg.ReplyToMessage.Text
-		}
-		b.beginCommand(ctx, msg, cmd.Name)
-		b.acknowledge(ctx, msg)
-		b.reply(ctx, msg, b.fileTask(ctx, req))
-		b.endCommand(ctx)
+		b.reply(ctx, msg, outMessage{Text: text})
 	case "task":
 		b.reply(ctx, msg, b.taskCommand(ctx, cmd.Args))
 	case "mute":
@@ -161,4 +155,8 @@ func (b *bot) handleUpdate(ctx context.Context, u tgUpdate) {
 	default:
 		b.reply(ctx, msg, outMessage{Text: helpText})
 	}
+}
+
+func (b *bot) authorized(from *tgUser, chat *tgChat) bool {
+	return from != nil && chat != nil && chat.Type == "private" && b.cfg.isAllowed(from.ID)
 }

@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.2.0] - 2026-12-23
+
+- Consultation des tâches en français avec fiches enrichies, état des demandes en attente et boutons Ouvrir la tâche, Actualiser et Muter.
+- Commandes et boutons réservés aux utilisateurs autorisés en chat privé. Les anciens boutons Done et la commande /new sont refusés. La création, le passage en Done et les demandes officielles sont traités dans Kandev.
+- L’écriture de tâches et l’appel à l’agent utilitaire ont été retirés du manifeste. Les paramètres historiques `triage_agent_profile` et `start_agent` peuvent rester enregistrés. Le plugin les ignore. Kandev peut demander une nouvelle approbation des capacités.
+- La carte de réglages est en français. L’URL Kandev est facultative. Les messages longs sont limités à 4096 unités UTF-16 avec une mention de troncature.
+
+La version mineure en série 0.x signale le retrait des actions de modification précédemment disponibles.
+
 ## [0.1.6] - 2026-10-24
 
 ### Changed

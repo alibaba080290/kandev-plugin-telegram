@@ -6,34 +6,32 @@ import (
 	"fmt"
 	"math"
 	"net/http"
-	"strconv"
-	"strings"
 
 	"github.com/kandev/kandev/pkg/pluginsdk"
 )
 
-const testMessageText = "Test message from kandev. Alerts will arrive in this chat."
+const testMessageText = "Message de test de Kandev. Les alertes arriveront dans ce chat."
 
 // HandleWebhook serves the settings card. Both webhooks are declared with
 // access: authenticated, so only a signed-in kandev user reaches them.
 func (p *telegramPlugin) HandleWebhook(ctx context.Context, req *pluginsdk.WebhookRequest) (*pluginsdk.WebhookResponse, error) {
 	host := p.Host()
 	if host == nil {
-		return jsonResponse(http.StatusServiceUnavailable, map[string]any{"error": "the plugin is not ready yet"}), nil
+		return jsonResponse(http.StatusServiceUnavailable, map[string]any{"error": "Le plugin est en cours de démarrage."}), nil
 	}
 	switch req.WebhookKey {
 	case "status":
 		if req.Method != http.MethodGet {
-			return jsonResponse(http.StatusMethodNotAllowed, map[string]any{"error": "use GET"}), nil
+			return jsonResponse(http.StatusMethodNotAllowed, map[string]any{"error": "Utilisez GET."}), nil
 		}
 		return p.statusWebhook(ctx, host), nil
 	case "test":
 		if req.Method != http.MethodPost {
-			return jsonResponse(http.StatusMethodNotAllowed, map[string]any{"error": "use POST"}), nil
+			return jsonResponse(http.StatusMethodNotAllowed, map[string]any{"error": "Utilisez POST."}), nil
 		}
 		return p.testWebhook(ctx, host), nil
 	default:
-		return jsonResponse(http.StatusNotFound, map[string]any{"error": "unknown webhook"}), nil
+		return jsonResponse(http.StatusNotFound, map[string]any{"error": "Point d’accès inconnu."}), nil
 	}
 }
 
@@ -43,7 +41,7 @@ func (p *telegramPlugin) statusWebhook(ctx context.Context, host pluginsdk.Host)
 
 	raw, err := host.GetConfig(ctx)
 	if err != nil {
-		body["config_error"] = "could not read settings"
+		body["config_error"] = "Impossible de lire les paramètres."
 	} else if cfg, err := loadConfig(raw); err != nil {
 		body["config_error"] = err.Error()
 	} else {
@@ -75,39 +73,39 @@ func (p *telegramPlugin) statusWebhook(ctx context.Context, host pluginsdk.Host)
 func (p *telegramPlugin) testWebhook(ctx context.Context, host pluginsdk.Host) *pluginsdk.WebhookResponse {
 	b := p.currentBot()
 	if b == nil {
-		reason := "it is still starting"
+		reason := "démarrage en cours."
 		if st, err := (stateStore{host: host}).botStatus(ctx); err == nil && st.LastError != "" {
 			reason = st.LastError
 		}
-		return jsonResponse(http.StatusConflict, map[string]any{"ok": false, "error": "The bot is not running: " + reason})
+		return jsonResponse(http.StatusConflict, map[string]any{"ok": false, "error": "Le bot est à l’arrêt : " + reason})
 	}
 
 	// Waiting out retry_after here would outlast the webhook request.
 	if wait := b.tg.HoldRemaining(); wait > 0 {
 		seconds := int64(math.Ceil(wait.Seconds()))
-		return jsonResponse(http.StatusOK, map[string]any{"ok": false, "error": fmt.Sprintf("Telegram asked to wait %d s before the next message. Try again then.", seconds)})
+		return jsonResponse(http.StatusOK, map[string]any{"ok": false, "error": fmt.Sprintf("Telegram demande d’attendre %d s avant le prochain envoi. Réessayez ensuite.", seconds)})
 	}
 
 	me, err := b.tg.GetMe(ctx)
 	if err != nil {
-		return jsonResponse(http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
+		return jsonResponse(http.StatusOK, map[string]any{"ok": false, "error": telegramNotice(err)})
 	}
 	if len(b.cfg.AllowedUserIDs) == 0 {
-		return jsonResponse(http.StatusOK, map[string]any{"ok": false, "username": me.Username, "error": "No allowed user ids are set."})
+		return jsonResponse(http.StatusOK, map[string]any{"ok": false, "username": me.Username, "error": "Aucun utilisateur Telegram autorisé."})
 	}
 
 	sent := 0
-	var failed []string
+	failed := 0
 	for _, userID := range b.cfg.AllowedUserIDs {
 		if err := b.tg.SendMessage(ctx, userID, outMessage{Text: testMessageText}, 0); err != nil {
-			failed = append(failed, strconv.FormatInt(userID, 10))
+			failed++
 			continue
 		}
 		sent++
 	}
-	body := map[string]any{"ok": len(failed) == 0, "username": me.Username, "sent": sent}
-	if len(failed) > 0 {
-		body["error"] = "Could not message " + strings.Join(failed, ", ") + ". Each allowed user must send /start to @" + me.Username + " first."
+	body := map[string]any{"ok": failed == 0, "username": me.Username, "sent": sent}
+	if failed > 0 {
+		body["error"] = fmt.Sprintf("Échec de l’envoi à %d utilisateur(s). Chaque utilisateur autorisé doit d’abord envoyer /start à @%s.", failed, me.Username)
 	}
 	return jsonResponse(http.StatusOK, body)
 }
@@ -115,7 +113,7 @@ func (p *telegramPlugin) testWebhook(ctx context.Context, host pluginsdk.Host) *
 func jsonResponse(status int, body map[string]any) *pluginsdk.WebhookResponse {
 	data, err := json.Marshal(body)
 	if err != nil {
-		status, data = http.StatusInternalServerError, []byte(`{"error":"encoding response"}`)
+		status, data = http.StatusInternalServerError, []byte(`{"error":"Impossible de préparer la réponse."}`)
 	}
 	return &pluginsdk.WebhookResponse{
 		Status:  int32(status),

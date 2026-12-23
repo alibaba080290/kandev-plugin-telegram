@@ -188,9 +188,14 @@ func (b *bot) deliverNotification(ctx context.Context, taskID string, args notif
 	if task, err := b.host.Tasks().Get(ctx, taskID); err == nil && task != nil && task.Title != "" {
 		title = task.Title
 	}
+	link := taskURL(b.cfg.KandevURL, taskID)
+	footer := "\nTâche : " + truncateRunes(title, maxTitleRunes)
+	if link != "" {
+		footer += "\n" + kandevFooter(link)
+	}
 	msg := outMessage{
-		Text:    capMessage(args.message + "\n\nFrom task: " + truncateRunes(title, maxTitleRunes)),
-		Buttons: []linkButton{{Text: "Open task", URL: taskURL(b.cfg.KandevURL, taskID)}},
+		Text:    capMessageWithFooter(args.message, footer),
+		Buttons: openTaskButtons(link),
 	}
 
 	var delivered, failed, uncertain []any

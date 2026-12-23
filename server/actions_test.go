@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/kandev/kandev/pkg/pluginsdk"
@@ -33,7 +35,11 @@ func newActionBot(t *testing.T) (*bot, *fakeHost, *fakeTelegram) {
 func press(t *testing.T, b *bot, tg *fakeTelegram, from int64, data string) string {
 	t.Helper()
 	before := len(tg.sentAnswers())
-	b.handleUpdate(context.Background(), tgUpdate{UpdateID: 1, CallbackQuery: &tgCallbackQuery{ID: "cb-1", From: tgUser{ID: from}, Data: data}})
+	msg := &tgMessage{MessageID: 10, Chat: tgChat{ID: from, Type: "private"}}
+	setCallbackButtons(t, msg, data)
+	b.handleUpdate(context.Background(), tgUpdate{UpdateID: 1, CallbackQuery: &tgCallbackQuery{
+		ID: "cb-1", From: tgUser{ID: from}, Data: data, Message: msg,
+	}})
 	answers := tg.sentAnswers()
 	if len(answers) == before {
 		return ""
@@ -41,52 +47,106 @@ func press(t *testing.T, b *bot, tg *fakeTelegram, from int64, data string) stri
 	return answers[len(answers)-1].Text
 }
 
+func setCallbackButtons(t *testing.T, msg *tgMessage, data string) {
+	t.Helper()
+	payload, err := json.Marshal(map[string]any{
+		"reply_markup": map[string]any{"inline_keyboard": [][]tgInlineButton{{{Text: "Action", CallbackData: data}}}},
+	})
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal(payload, msg))
+}
+
 func TestTaskActions(t *testing.T) {
-	require.Equal(t, []linkButton{{Text: "Mute", Data: "m:task-1"}, {Text: "Done", Data: "d:task-1"}}, taskActions("task-1", alertPermission))
-	require.Equal(t, []linkButton{{Text: "Mute", Data: "m:task-1"}}, taskActions("task-1", alertCompleted))
-	data := taskActions("0c438666-097e-46d5-80f0-28b75d1ca31e", alertFailed)[1].Data
-	require.LessOrEqual(t, len(data), 64, "Telegram callback data is at most 64 bytes")
+	require.Len(t, taskActions("task-1"), 2)
+	require.Empty(t, taskActions(strings.Repeat("a", 63)))
+	require.NotEmpty(t, taskActions(strings.Repeat("a", 62)))
 }
 
 func TestCallback_MuteButton(t *testing.T) {
 	b, _, tg := newActionBot(t)
-	require.Equal(t, "Muted Fix login. Send /unmute to undo.", press(t, b, tg, 42, "m:task-1"))
+	require.Equal(t, "Tâche mise en sourdine : Fix login. Utilisez /unmute pour rétablir les alertes.", press(t, b, tg, 42, "m:task-1"))
 	muted, err := b.store.mutedTasks(context.Background())
 	require.NoError(t, err)
 	require.Equal(t, mutedList{"task-1"}, muted)
-	require.Equal(t, "Fix login is already muted. Send /unmute to undo.", press(t, b, tg, 42, "m:task-1"))
+	require.Equal(t, "Fix login est déjà en sourdine. Utilisez /unmute pour rétablir les alertes.", press(t, b, tg, 42, "m:task-1"))
 }
 
-func TestCallback_DoneMovesToTheFinishingColumn(t *testing.T) {
+func TestCallback_RejectsLegacyDoneWithoutHostReads(t *testing.T) {
 	b, host, tg := newActionBot(t)
-	require.Equal(t, "Moved Fix login to Done.", press(t, b, tg, 42, "d:task-1"))
-	require.Equal(t, []pluginsdk.MoveTaskInput{{TaskID: "task-1", WorkflowStepID: "step-done"}}, host.data().moves)
+	require.Contains(t, press(t, b, tg, 42, "d:task-1"), "uniquement dans Kandev")
+	require.Zero(t, host.data().taskGetCalls)
 }
 
-func TestCallback_DoneWithoutAFinishingNameUsesTheLastColumn(t *testing.T) {
-	b, host, tg := newActionBot(t)
-	require.Equal(t, "Moved Add login cache to Later.", press(t, b, tg, 42, "d:task-2"))
-	require.Equal(t, "step-shipped-later", host.data().moves[0].WorkflowStepID)
+func TestCallback_RejectsInvalidOrForgedDataWithoutHostReads(t *testing.T) {
+	for _, data := range []string{"garbage", "x:task-1", "m:", "m:task/1", "m:" + strings.Repeat("a", 63), "m:task-2"} {
+		t.Run(data, func(t *testing.T) {
+			b, host, tg := newActionBot(t)
+			q := &tgCallbackQuery{
+				ID: "cb-1", From: tgUser{ID: 42}, Data: data,
+				Message: &tgMessage{Chat: tgChat{ID: 42, Type: "private"}},
+			}
+			setCallbackButtons(t, q.Message, "m:task-1")
+			b.handleUpdate(context.Background(), tgUpdate{CallbackQuery: q})
+			require.Equal(t, []fakeAnswer{{CallbackID: "cb-1", Text: "Ce bouton n’est plus valide."}}, tg.sentAnswers())
+			require.Zero(t, host.data().taskGetCalls)
+			require.Empty(t, tg.sentMessages())
+		})
+	}
 }
 
-func TestCallback_DoneEdgeCases(t *testing.T) {
+func TestCallback_RefreshRepliesToOriginalMessage(t *testing.T) {
 	b, host, tg := newActionBot(t)
-	host.addTask(pluginsdk.Task{ID: "task-3", Title: "Ship it", WorkflowID: "wf-1", WorkflowStepID: "step-done"})
-	require.Equal(t, "Ship it is already in Done.", press(t, b, tg, 42, "d:task-3"))
+	host.data().tasks[0].Title = "Titre actualisé"
+	require.Equal(t, "Fiche actualisée.", press(t, b, tg, 42, "r:task-1"))
+	sent := tg.sentMessages()
+	require.Len(t, sent, 1)
+	require.Equal(t, int64(42), sent[0].ChatID)
+	require.Equal(t, int64(10), sent[0].ReplyTo)
+	require.Contains(t, sent[0].Msg.Text, "Titre actualisé")
+}
 
-	host.data().moveErr = errors.New("permission denied")
-	require.Equal(t, "Could not move it: permission denied", press(t, b, tg, 42, "d:task-1"))
+func TestCallback_RefreshHandlesUnreadableTaskAndNetworkError(t *testing.T) {
+	b, host, tg := newActionBot(t)
+	require.Equal(t, "Tâche introuvable ou inaccessible.", press(t, b, tg, 42, "r:absente"))
+	host.data().getTaskErr = map[string]error{"task-2": errors.New("permission denied: autre espace")}
+	require.Equal(t, "Tâche introuvable ou inaccessible.", press(t, b, tg, 42, "r:task-2"))
+	require.Zero(t, tg.sendAttempts())
+	tg.sendErr = errors.New("network down")
+	require.Equal(t, "Impossible d’envoyer la fiche actualisée.", press(t, b, tg, 42, "r:task-1"))
+	require.Equal(t, 1, tg.sendAttempts())
+}
 
-	require.Equal(t, "That task no longer exists.", press(t, b, tg, 42, "d:task-missing"))
-	require.Equal(t, "This button no longer works.", press(t, b, tg, 42, "garbage"))
-	require.Equal(t, "This button no longer works.", press(t, b, tg, 42, "x:task-1"))
+func TestTaskButtons_RequireKandevURLOnlyForOpen(t *testing.T) {
+	b, _, _ := newActionBot(t)
+	ctx := context.Background()
+	require.Equal(t, []linkButton{
+		{Text: "Ouvrir la tâche", URL: testBase + "/t/task-1"},
+		{Text: "Actualiser", Data: "r:task-1"}, {Text: "Muter", Data: "m:task-1"},
+	}, b.taskCommand(ctx, "fix").Buttons)
+	b.cfg.KandevURL = ""
+	require.Equal(t, []linkButton{{Text: "Actualiser", Data: "r:task-1"}, {Text: "Muter", Data: "m:task-1"}}, b.taskCommand(ctx, "fix").Buttons)
 }
 
 func TestCallback_StrangersAreIgnored(t *testing.T) {
 	b, host, tg := newActionBot(t)
 	require.Empty(t, press(t, b, tg, 999, "d:task-1"))
-	require.Empty(t, host.data().moves)
+	require.Zero(t, host.data().taskGetCalls)
 	require.Empty(t, tg.sentAnswers())
+}
+
+func TestCallback_RequiresPrivateMessage(t *testing.T) {
+	for _, chatType := range []string{"group", "supergroup", "channel", "absent"} {
+		t.Run(chatType, func(t *testing.T) {
+			b, host, tg := newActionBot(t)
+			q := &tgCallbackQuery{ID: "cb-1", From: tgUser{ID: 42}, Data: "m:task-1"}
+			if chatType != "absent" {
+				q.Message = &tgMessage{Chat: tgChat{Type: chatType}}
+			}
+			b.handleUpdate(context.Background(), tgUpdate{CallbackQuery: q})
+			require.Zero(t, host.data().taskGetCalls)
+			require.Empty(t, tg.sentMessages())
+		})
+	}
 }
 
 func TestTaskCommand(t *testing.T) {
@@ -94,21 +154,68 @@ func TestTaskCommand(t *testing.T) {
 	ctx := context.Background()
 
 	one := b.taskCommand(ctx, "FIX")
-	require.Equal(t, "Fix login\nWorkflow: Solo Dev\nColumn: Backlog\nState: TODO\nUpdated: 2026-10-24 10:00 UTC", one.Text)
+	require.Contains(t, one.Text, "Fix login\nEspace de travail : Personal\nWorkflow : Solo Dev\nColonne : Backlog\nÉtat : À faire")
+	require.Contains(t, one.Text, "Mise à jour : 2026-10-24 10:00 UTC")
+	require.True(t, strings.HasSuffix(one.Text, "Kandev : "+testBase+"/t/task-1"))
 	require.Equal(t, []linkButton{
-		{Text: "Open task", URL: testBase + "/t/task-1"},
-		{Text: "Mute", Data: "m:task-1"},
-		{Text: "Done", Data: "d:task-1"},
+		{Text: "Ouvrir la tâche", URL: testBase + "/t/task-1"},
+		{Text: "Actualiser", Data: "r:task-1"},
+		{Text: "Muter", Data: "m:task-1"},
 	}, one.Buttons)
 
 	many := b.taskCommand(ctx, "login")
-	require.Contains(t, many.Text, "Several tasks match")
-	require.Contains(t, many.Text, "- Fix login (TODO)")
-	require.Contains(t, many.Text, "- Add login cache (IN_PROGRESS)")
+	require.Contains(t, many.Text, "Plusieurs tâches correspondent")
+	require.Contains(t, many.Text, "- Fix login (À faire)")
+	require.Contains(t, many.Text, "- Add login cache (En cours)")
 
 	require.Equal(t, noTaskMatch, b.taskCommand(ctx, "payroll").Text)
 	require.Equal(t, taskUsage, b.taskCommand(ctx, "  ").Text)
 	require.Equal(t, noTaskMatch, b.taskCommand(ctx, "login fix cache").Text, "every word must match")
+}
+
+func TestTaskCard_UsesHostMetadataAndConfiguredTimeZone(t *testing.T) {
+	b, host, _ := newActionBot(t)
+	cfg, err := loadConfig(map[string]any{"timezone": "Europe/Zurich"})
+	require.NoError(t, err)
+	b.cfg = cfg
+	parent := "task-parent"
+	host.addTask(pluginsdk.Task{ID: parent, Title: "Préparer la livraison", WorkspaceID: "ws-1"})
+	task := &host.data().tasks[0]
+	task.ParentID = &parent
+	task.CreatedAt = "2026-10-24T08:30:00Z"
+	started, completed := "2026-10-24T09:00:00Z", "2026-10-24T09:55:00Z"
+	task.StartedAt, task.CompletedAt = &started, &completed
+	host.setPending(permission("i1", "task-1", "Vérifier"), permission("i2", "task-2", "Autre"),
+		pluginsdk.Interaction{ID: "i3", TaskID: "task-1", Kind: pluginsdk.InteractionKindClarification})
+
+	text := b.taskCommand(context.Background(), "fix").Text
+	for _, line := range []string{
+		"Espace de travail : Personal", "Workflow : Solo Dev", "Colonne : Backlog", "État : À faire",
+		"Création : 2026-10-24 10:30", "Mise à jour : 2026-10-24 12:00",
+		"Démarrage : 2026-10-24 11:00", "Fin : 2026-10-24 11:55", "Tâche parente : Préparer la livraison",
+		"Besoin humain : 2", "autorisation", "question", "Plan et feuille de route : non disponibles dans Telegram",
+	} {
+		require.Contains(t, text, line)
+	}
+}
+
+func TestTaskCard_ReportsUnavailableData(t *testing.T) {
+	b, host, _ := newActionBot(t)
+	cfg, err := loadConfig(map[string]any{"timezone": "invalid"})
+	require.NoError(t, err)
+	b.cfg = cfg
+	host.data().listPendingErr = errors.New("permission denied")
+	parent := "unreadable"
+	host.addTask(pluginsdk.Task{ID: "another", Title: "Isolée", ParentID: &parent, UpdatedAt: "2026-10-24T10:00:00Z"})
+	text := b.taskCommand(context.Background(), "isolée").Text
+	for _, line := range []string{
+		"Espace de travail : non disponible", "Workflow : non disponible", "Colonne : non disponible",
+		"État : non disponible", "Mise à jour : 2026-10-24 10:00 UTC", "Création : non disponible",
+		"Tâche parente : inaccessible", "Besoin humain : non disponible",
+	} {
+		require.Contains(t, text, line)
+	}
+	require.NotContains(t, text, "permission denied")
 }
 
 func TestTaskCommand_SearchStopsAtThePageCap(t *testing.T) {
@@ -126,24 +233,24 @@ func TestMuteAndUnmuteCommands(t *testing.T) {
 	b, _, _ := newActionBot(t)
 	ctx := context.Background()
 
-	require.Equal(t, "No task is muted.", b.unmuteCommand(ctx, "").Text)
-	require.Contains(t, b.muteCommand(ctx, "login").Text, "Several tasks match")
-	require.Equal(t, "Muted Fix login. No alerts for it until you send /unmute.", b.muteCommand(ctx, "fix").Text)
-	require.Equal(t, "Fix login is already muted.", b.muteCommand(ctx, "fix login").Text)
+	require.Equal(t, "Aucune tâche en sourdine.", b.unmuteCommand(ctx, "").Text)
+	require.Contains(t, b.muteCommand(ctx, "login").Text, "Plusieurs tâches correspondent")
+	require.Equal(t, "Tâche mise en sourdine : Fix login. Utilisez /unmute pour rétablir les alertes.", b.muteCommand(ctx, "fix").Text)
+	require.Equal(t, "Fix login est déjà en sourdine.", b.muteCommand(ctx, "fix login").Text)
 	require.Equal(t, muteUsage, b.muteCommand(ctx, "").Text)
 	b.muteCommand(ctx, "cache")
 
 	list := b.unmuteCommand(ctx, "").Text
 	require.Contains(t, list, "- Fix login")
 	require.Contains(t, list, "- Add login cache")
-	require.Equal(t, "Unmuted Fix login.", b.unmuteCommand(ctx, "fix").Text)
-	require.Equal(t, "No muted task matches that. Send /unmute to list them.", b.unmuteCommand(ctx, "fix").Text)
-	require.Equal(t, "Unmuted Add login cache.", b.unmuteCommand(ctx, "all").Text, "one task is named")
-	require.Equal(t, "No task is muted.", b.unmuteCommand(ctx, "").Text)
+	require.Equal(t, "Alertes rétablies pour Fix login.", b.unmuteCommand(ctx, "fix").Text)
+	require.Equal(t, "Aucune tâche en sourdine ne correspond. Utilisez /unmute pour les afficher.", b.unmuteCommand(ctx, "fix").Text)
+	require.Equal(t, "Alertes rétablies pour Add login cache.", b.unmuteCommand(ctx, "all").Text, "one task is named")
+	require.Equal(t, "Aucune tâche en sourdine.", b.unmuteCommand(ctx, "").Text)
 
 	b.muteCommand(ctx, "fix")
 	b.muteCommand(ctx, "cache")
-	require.Equal(t, "Unmuted 2 tasks.", b.unmuteCommand(ctx, "ALL").Text)
+	require.Equal(t, "Alertes rétablies pour 2 tâches.", b.unmuteCommand(ctx, "ALL").Text)
 }
 
 func TestPollOnce_RoutesNewCommands(t *testing.T) {
@@ -153,13 +260,22 @@ func TestPollOnce_RoutesNewCommands(t *testing.T) {
 	require.NoError(t, err)
 	sent := tg.sentMessages()
 	require.Len(t, sent, 3)
-	require.Contains(t, sent[0].Msg.Text, "Workflow: Solo Dev")
-	require.Contains(t, sent[1].Msg.Text, "Muted Fix login")
+	require.Contains(t, sent[0].Msg.Text, "Workflow : Solo Dev")
+	require.Contains(t, sent[1].Msg.Text, "Tâche mise en sourdine : Fix login")
 	require.Contains(t, sent[2].Msg.Text, "- Fix login")
 }
 
 func TestHelpMentionsTheNewCommands(t *testing.T) {
-	for _, c := range []string{"/task", "/mute", "/unmute", "Mute and Done"} {
+	for _, c := range []string{"/status", "/task", "/mute", "/unmute", "/aide", "Actualiser", "Muter"} {
 		require.Contains(t, helpText, c)
 	}
+	require.NotContains(t, helpText, "/new")
+	require.NotContains(t, helpText, "Done")
+	b, _, tg := newActionBot(t)
+	b.registerCommands(context.Background())
+	var commands []string
+	for _, cmd := range tg.commands {
+		commands = append(commands, cmd.Command)
+	}
+	require.Equal(t, []string{"status", "task", "mute", "unmute", "help", "aide"}, commands)
 }

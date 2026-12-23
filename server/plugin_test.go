@@ -47,7 +47,7 @@ func TestSetHost_MissingSettingsLeavesBotIdleWithReason(t *testing.T) {
 	status, err := stateStore{host: host}.botStatus(context.Background())
 	require.NoError(t, err)
 	require.False(t, status.Connected)
-	require.Equal(t, "missing settings: bot_token, kandev_url", status.LastError)
+	require.Equal(t, "Paramètre requis : bot_token", status.LastError)
 }
 
 func TestSetHost_InvalidSettingsLeavesBotIdleWithReason(t *testing.T) {
@@ -100,7 +100,7 @@ func TestSetHost_RetriesGetMeAndRecordsError(t *testing.T) {
 	host := newFakeHost()
 	host.config = validConfig()
 	tg := newFakeTelegram()
-	tg.meErr = errors.New("telegram getMe: 401 Unauthorized")
+	tg.meErr = errors.New("network down")
 	ctx, cancel := context.WithCancel(context.Background())
 	p, _ := newTestPlugin(ctx, tg)
 	clk := p.clock.(*fakeClock)
@@ -111,7 +111,7 @@ func TestSetHost_RetriesGetMeAndRecordsError(t *testing.T) {
 
 	status, err := stateStore{host: host}.botStatus(context.Background())
 	require.NoError(t, err)
-	require.Contains(t, status.LastError, "401")
+	require.Equal(t, "Impossible de joindre Telegram.", status.LastError)
 	require.Nil(t, p.currentBot())
 }
 
@@ -132,7 +132,7 @@ func TestWebhookStatus_NotConfigured(t *testing.T) {
 	status, body := webhook(t, p, "status", "GET")
 	require.Equal(t, int32(200), status)
 	require.Equal(t, false, body["configured"])
-	require.Equal(t, []any{"bot_token", "kandev_url"}, body["missing"])
+	require.Equal(t, []any{"bot_token"}, body["missing"])
 	require.Equal(t, false, body["running"])
 }
 
@@ -181,7 +181,7 @@ func TestWebhookStatus_WarnsOnLoopbackKandevURL(t *testing.T) {
 func TestWebhookStatus_NoHost(t *testing.T) {
 	status, body := webhook(t, &telegramPlugin{}, "status", "GET")
 	require.Equal(t, int32(503), status)
-	require.Contains(t, body["error"], "not ready")
+	require.Contains(t, body["error"], "en cours de démarrage")
 }
 
 func TestWebhookTest_SendsToAllowedUsers(t *testing.T) {
@@ -196,7 +196,7 @@ func TestWebhookTest_SendsToAllowedUsers(t *testing.T) {
 	require.InEpsilon(t, float64(2), body["sent"], 0)
 	sent := tg.sentMessages()
 	require.Len(t, sent, 2)
-	require.Equal(t, "Test message from kandev. Alerts will arrive in this chat.", sent[0].Msg.Text)
+	require.Equal(t, "Message de test de Kandev. Les alertes arriveront dans ce chat.", sent[0].Msg.Text)
 }
 
 func TestWebhookTest_ReportsUnreachableUsers(t *testing.T) {
@@ -211,7 +211,7 @@ func TestWebhookTest_ReportsUnreachableUsers(t *testing.T) {
 	status, body := webhook(t, p, "test", "POST")
 	require.Equal(t, int32(200), status)
 	require.Equal(t, false, body["ok"])
-	require.Equal(t, "Could not message 42, 43. Each allowed user must send /start to @kandev_bot first.", body["error"])
+	require.Equal(t, "Échec de l’envoi à 2 utilisateur(s). Chaque utilisateur autorisé doit d’abord envoyer /start à @kandev_bot.", body["error"])
 }
 
 func TestWebhookTest_FailsFastDuringRetryAfterHold(t *testing.T) {
@@ -223,7 +223,7 @@ func TestWebhookTest_FailsFastDuringRetryAfterHold(t *testing.T) {
 	status, body := webhook(t, p, "test", "POST")
 	require.Equal(t, int32(200), status)
 	require.Equal(t, false, body["ok"])
-	require.Equal(t, "Telegram asked to wait 91 s before the next message. Try again then.", body["error"])
+	require.Equal(t, "Telegram demande d’attendre 91 s avant le prochain envoi. Réessayez ensuite.", body["error"])
 	require.Zero(t, tg.sendAttempts())
 
 	tg.setHold(0)
@@ -239,7 +239,7 @@ func TestWebhookTest_NoAllowedUsers(t *testing.T) {
 	p.UnimplementedPlugin.SetHost(host)
 	_, body := webhook(t, p, "test", "POST")
 	require.Equal(t, false, body["ok"])
-	require.Equal(t, "No allowed user ids are set.", body["error"])
+	require.Equal(t, "Aucun utilisateur Telegram autorisé.", body["error"])
 }
 
 func TestWebhookTest_GetMeFailure(t *testing.T) {
@@ -249,18 +249,18 @@ func TestWebhookTest_GetMeFailure(t *testing.T) {
 	p.UnimplementedPlugin.SetHost(host)
 	_, body := webhook(t, p, "test", "POST")
 	require.Equal(t, false, body["ok"])
-	require.Equal(t, "telegram getMe: 401 Unauthorized", body["error"])
+	require.Equal(t, "Jeton refusé par Telegram (401).", body["error"])
 	require.Empty(t, tg.sentMessages())
 }
 
 func TestWebhookTest_BotNotRunning(t *testing.T) {
 	host := newFakeHost()
-	require.NoError(t, stateStore{host: host}.setBotStatus(context.Background(), botStatus{LastError: "missing settings: bot_token"}))
+	require.NoError(t, stateStore{host: host}.setBotStatus(context.Background(), botStatus{LastError: "Paramètre requis : bot_token"}))
 	p := &telegramPlugin{}
 	p.UnimplementedPlugin.SetHost(host)
 	status, body := webhook(t, p, "test", "POST")
 	require.Equal(t, int32(409), status)
-	require.Equal(t, "The bot is not running: missing settings: bot_token", body["error"])
+	require.Equal(t, "Le bot est à l’arrêt : Paramètre requis : bot_token", body["error"])
 }
 
 func TestWebhook_WrongMethodAndUnknownKey(t *testing.T) {
@@ -309,7 +309,7 @@ func TestSetHost_UnauthorizedTokenGoesIdleWithoutRetrying(t *testing.T) {
 	status, err := stateStore{host: host}.botStatus(context.Background())
 	require.NoError(t, err)
 	require.False(t, status.Connected)
-	require.Equal(t, "telegram getMe: 401 Unauthorized", status.LastError)
+	require.Equal(t, "Jeton refusé par Telegram (401).", status.LastError)
 
 	err = p.OnEvent(context.Background(), &pluginsdk.Event{EventType: "task.state_changed"})
 	require.NoError(t, err, "events are not redelivered to a bot that will not start")

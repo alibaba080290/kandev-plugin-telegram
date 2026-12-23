@@ -153,7 +153,7 @@ func (p *telegramPlugin) loadConfig(ctx context.Context, host pluginsdk.Host) (c
 				return config{}, err
 			}
 			if missing := cfg.missingSettings(); len(missing) > 0 {
-				return config{}, fmt.Errorf("missing settings: %s", strings.Join(missing, ", "))
+				return config{}, fmt.Errorf("Paramètre requis : %s", strings.Join(missing, ", "))
 			}
 			return cfg, nil
 		}
@@ -177,7 +177,7 @@ func (p *telegramPlugin) connect(ctx context.Context, tg telegramClient, store s
 		if ctx.Err() != nil {
 			return tgUser{}, false
 		}
-		_ = store.setBotStatus(ctx, botStatus{LastError: err.Error()})
+		_ = store.setBotStatus(ctx, botStatus{LastError: telegramNotice(err)})
 		if isUnauthorized(err) {
 			return tgUser{}, false
 		}

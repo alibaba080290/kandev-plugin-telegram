@@ -13,6 +13,7 @@ sha_teste='<SHA Git complet>'
 sdk=/srv/kandev-build/sdk/2d93502c256780e1f3d9df4348dafbd97b584188
 export TMPDIR="${TMPDIR:-$PWD}"
 w=$(mktemp -d "$TMPDIR/tg-p0.XXXXXX")
+trap 'rm -rf -- "$w"' EXIT
 mkdir -p "$w/plugin" "$w/tmp"
 ln -s "$sdk" "$w/kandev"
 git archive "$sha_teste" | tar -x -C "$w/plugin"
@@ -21,14 +22,36 @@ export TMPDIR="$w/tmp"
 export GOMODCACHE=/srv/kandev-build/gomod/telegram-0.1.6
 export GOPROXY=off GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOENV=off
 export GOCACHE="$w/gocache-tg"
+export npm_config_cache="$w/npm-cache"
 
 cd "$w/plugin"
-make check-format vet test-backend verify-package-host
+test "$(cat .kandev-sdk-ref)" = "$(git -c safe.directory="$sdk" -C "$sdk" rev-parse HEAD)"
+go version
+node --version
+sha256sum go.mod go.sum > "$w/mod.sha256"
+make check-tidy
+GOFLAGS=-mod=mod go mod tidy
+sha256sum -c "$w/mod.sha256"
+make check-format vet
+make test-backend
+npm ci --ignore-scripts --offline
 npm run test:ui
 make test-package-verifier test-release-version
+make build verify-package
+package_file=$(make --no-print-directory -s package-file)
+version=${package_file%.tar.gz}
+sh scripts/verify-release-version.sh "v${version##*-}" "$package_file"
+npm audit --audit-level=high --offline
+sha256sum -c "$w/mod.sha256"
 ```
 
-Pour un essai avant commit, copier dans l'extraction les seuls fichiers modifiés du lot. Si le profil empêche les sockets de boucle locale nécessaires à `test-backend`, exécuter les autres cibles séparément et utiliser le contrôleur Go Backend administré pour le SHA exact via `qa_go_status`. Vérifier l'état final du reçu, le SHA testé, le SHA du SDK, l'image et le résultat. Comparer les noms des tests et les échecs ou tests ignorés avec le reçu de référence dans le même environnement.
+`check-tidy` et la normalisation avec `go mod tidy` reproduisent l'étape tidy de la CI. Les empreintes de `go.mod` et `go.sum` doivent rester identiques après la normalisation et à la fin de la séquence. Limiter `GOFLAGS=-mod=mod` à la commande de normalisation dans l'extraction.
+
+- Le contrôle de la version minimale Kandev (`base-floor`, v0.95.0 selon `min_kandev_version`) est effectué par la CI distante. Le SDK administré ne permet pas de le reproduire hors ligne. Avant fusion, exiger un résultat vert sur le SHA exact de la PR, y compris pour toute modification de `server/` qui touche aux appels au SDK.
+- Les contrôles npm hors ligne sont valables tant que `package-lock.json` ne déclare aucune dépendance. Pour un audit de la base d'avis en ligne ou si des dépendances sont ajoutées, la CI fait foi. Sa cible `make audit-recipes` utilise le réseau.
+- La CI choisit Go selon `go.mod` et utilise Node 24. Consigner les versions Go et Node de la toolchain administrée dans les preuves locales. La CI fait foi en cas d'écart.
+
+Pour un essai avant commit, copier dans l'extraction les seuls fichiers modifiés du lot. Si le profil empêche les sockets de boucle locale, omettre la ligne `make test-backend` et utiliser le contrôleur Go Backend administré pour le SHA exact via `qa_go_status`. Vérifier l'état final du reçu, le SHA testé, le SHA du SDK, l'image et le résultat. Comparer les noms des tests et les échecs ou tests ignorés avec le reçu de référence dans le même environnement.
 
 Garder le bac à sable actif et conserver la configuration globale. Éviter `go env -w`, `git config --global`, les téléchargements et les installations. Si Git demande un répertoire de confiance pour lire le SDK, utiliser `git -c safe.directory="$sdk" -C "$sdk" rev-parse HEAD`. Retirer les fichiers temporaires de l'espace de travail après les contrôles. Exclure des commits les archives `.tar.gz`, les sorties `.build/`, les caches et les fichiers de remplacement du bac à sable, dont `.bashrc`, `.mcp.json`, `.vscode/` et `.idea/`.
 

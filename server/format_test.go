@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/kandev/kandev/pkg/pluginsdk"
@@ -54,19 +55,18 @@ func TestInteractionAlert_ClarificationUsesFirstLineOfFirstQuestion(t *testing.T
 
 func TestFormatAlerts_Single(t *testing.T) {
 	msg := formatAlerts([]alert{{Kind: alertPermission, TaskID: "task-1", TaskTitle: "Fix login", Detail: "Run npm test (execute)"}}, testBase)
-	require.Equal(t, "Needs permission: Fix login\nRun npm test (execute)", msg.Text)
+	require.Equal(t, "Autorisation demandée : Fix login\nRun npm test (execute)", msg.Text)
 	require.Equal(t, []linkButton{
-		{Text: "Open task", URL: testBase + "/t/task-1"},
-		{Text: "Mute", Data: "m:task-1"},
-		{Text: "Done", Data: "d:task-1"},
+		{Text: "Ouvrir la tâche", URL: testBase + "/t/task-1"},
+		{Text: "Actualiser", Data: "r:task-1"}, {Text: "Muter", Data: "m:task-1"},
 	}, msg.Buttons)
 }
 
 func TestFormatAlerts_SingleWithoutDetail(t *testing.T) {
 	msg := formatAlerts([]alert{{Kind: alertCompleted, TaskID: "task-1", TaskTitle: "Fix login"}}, testBase)
-	require.Equal(t, "Finished: Fix login", msg.Text)
-	require.Equal(t, []linkButton{{Text: "Open task", URL: testBase + "/t/task-1"}, {Text: "Mute", Data: "m:task-1"}}, msg.Buttons,
-		"a finished task gets no Done button")
+	require.Equal(t, "Terminée : Fix login", msg.Text)
+	require.Equal(t, []linkButton{{Text: "Ouvrir la tâche", URL: testBase + "/t/task-1"}, {Text: "Actualiser", Data: "r:task-1"}, {Text: "Muter", Data: "m:task-1"}}, msg.Buttons,
+		"les mêmes actions restent disponibles après la fin")
 }
 
 func TestFormatAlerts_BatchHasNoActionButtons(t *testing.T) {
@@ -86,9 +86,9 @@ func TestFormatAlerts_BatchesManyAlertsIntoOneMessage(t *testing.T) {
 	}
 	msg := formatAlerts(alerts, testBase)
 	lines := strings.Split(msg.Text, "\n")
-	require.Equal(t, "13 updates from kandev:", lines[0])
-	require.Equal(t, "- Failed: Task 0", lines[1])
-	require.Equal(t, "and 3 more", lines[len(lines)-1])
+	require.Equal(t, "13 mises à jour Kandev", lines[0])
+	require.Equal(t, "- Échec : Task 0", lines[1])
+	require.Equal(t, "… et 3 de plus", lines[len(lines)-1])
 	require.Len(t, msg.Buttons, maxButtons)
 	require.Equal(t, "Task 0", msg.Buttons[0].Text)
 	require.Equal(t, testBase+"/t/task-0", msg.Buttons[0].URL)
@@ -105,13 +105,35 @@ func TestFormatAlerts_OneButtonPerTask(t *testing.T) {
 func TestFormatAlerts_TruncatesLongFieldsAndCapsMessage(t *testing.T) {
 	long := strings.Repeat("x", 10000)
 	msg := formatAlerts([]alert{{Kind: alertPermission, TaskID: "t", TaskTitle: long, Detail: long}}, testBase)
-	require.LessOrEqual(t, utf8.RuneCountInString(msg.Text), maxMessageRunes)
+	require.LessOrEqual(t, utf8.RuneCountInString(msg.Text), maxMessageUnits)
 	require.LessOrEqual(t, utf8.RuneCountInString(msg.Buttons[0].Text), maxButtonTextRunes)
 	require.Less(t, utf8.RuneCountInString(msg.Text), 1000)
 }
 
 func TestCapMessage(t *testing.T) {
-	require.Equal(t, maxMessageRunes, utf8.RuneCountInString(capMessage(strings.Repeat("é", 5000))))
+	for _, unit := range []string{"a", "é", "😀"} {
+		t.Run(unit, func(t *testing.T) {
+			got := capMessage(strings.Repeat(unit, 5000))
+			require.LessOrEqual(t, len(utf16.Encode([]rune(got))), 4096)
+			require.True(t, utf8.ValidString(got))
+			require.Contains(t, got, "[message tronqué, voir Kandev]")
+		})
+	}
+	exact := strings.Repeat("😀", 2048)
+	require.Equal(t, exact, capMessage(exact))
+}
+
+func TestFormatStatus_PreservesLinkWhenTruncated(t *testing.T) {
+	var entries []statusEntry
+	for range 10 {
+		entries = append(entries, statusEntry{alert: alert{
+			Kind: alertPermission, TaskID: "task-1", TaskTitle: strings.Repeat("😀", 120), Detail: strings.Repeat("😀", 300),
+		}})
+	}
+	got := renderStatus(sortedStatus(entries), 10, 0, testBase).Text
+	require.LessOrEqual(t, len(utf16.Encode([]rune(got))), 4096)
+	require.Contains(t, got, "[message tronqué, voir Kandev]")
+	require.True(t, strings.HasSuffix(got, testBase+"/needs-you-inbox"))
 }
 
 func TestFormatAlerts_NoEmDash(t *testing.T) {

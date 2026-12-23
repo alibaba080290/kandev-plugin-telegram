@@ -1,11 +1,11 @@
 .PHONY: build run test test-backend test-ui test-package-verifier \
-	test-release-version audit-recipes check-format fmt vet \
+	test-release-version audit-recipes check-tidy check-format fmt vet \
 	package package-host package-file verify-package verify-package-host clean
 
 # When you rename the plugin, update BIN and VERSION to match manifest.yaml's
 # id and version (PKG_OUT is derived from them).
 BIN := bin/kandev-plugin-telegram
-VERSION := 0.1.6
+VERSION := 0.2.0
 STAGE := .build/stage
 PKG_OUT := $(notdir $(BIN))-$(VERSION).tar.gz
 
@@ -50,6 +50,9 @@ test-release-version:
 ## Kept under this name because the release workflow calls it.
 audit-recipes:
 	npm audit --audit-level=high
+
+check-tidy:
+	go mod tidy -diff
 
 fmt:
 	gofmt -l .

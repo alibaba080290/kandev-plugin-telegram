@@ -4,9 +4,8 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"sort"
+	"regexp"
 	"strings"
-	"time"
 
 	"github.com/kandev/kandev/pkg/pluginsdk"
 )
@@ -14,8 +13,9 @@ import (
 const (
 	// Callback data is "<action>:<task id>"; Telegram allows 64 bytes and a
 	// task id is a 36-byte UUID.
-	actionMute = "m"
-	actionDone = "d"
+	actionMute       = "m"
+	actionRefresh    = "r"
+	maxCallbackBytes = 64
 
 	stateKeyMuted = "muted_tasks"
 	// mutedCap bounds the muted task list kept in Host state.
@@ -26,79 +26,62 @@ const (
 	maxListedTasks     = 10
 )
 
-// taskActions are the action buttons for one task: Mute, and Done unless the
-// task already finished.
-func taskActions(taskID string, kind alertKind) []linkButton {
-	buttons := []linkButton{{Text: "Mute", Data: actionMute + ":" + taskID}}
-	if kind != alertCompleted {
-		buttons = append(buttons, linkButton{Text: "Done", Data: actionDone + ":" + taskID})
+var callbackTaskID = regexp.MustCompile(`^[A-Za-z0-9-]+$`)
+
+func taskActions(taskID string) []linkButton {
+	if len(actionMute)+1+len(taskID) > maxCallbackBytes || !callbackTaskID.MatchString(taskID) {
+		log.Print("telegram: omitting task actions for an invalid callback id")
+		return nil
 	}
-	return buttons
+	return []linkButton{
+		{Text: "Actualiser", Data: actionRefresh + ":" + taskID},
+		{Text: "Muter", Data: actionMute + ":" + taskID},
+	}
 }
 
 // handleCallback runs an action button press from an allowed user and always
 // answers it, so the button stops spinning.
 func (b *bot) handleCallback(ctx context.Context, q *tgCallbackQuery) {
-	if !b.cfg.isAllowed(q.From.ID) {
+	if q.Message == nil || !b.authorized(&q.From, &q.Message.Chat) {
 		return
 	}
-	notice := b.runAction(ctx, q.Data)
+	notice := b.runAction(ctx, q)
 	if err := b.tg.AnswerCallback(ctx, q.ID, notice); err != nil && ctx.Err() == nil {
 		log.Printf("telegram: answering a button: %v", err)
 	}
 }
 
-func (b *bot) runAction(ctx context.Context, data string) string {
-	action, taskID, ok := strings.Cut(data, ":")
-	if !ok || taskID == "" {
-		return "This button no longer works."
+func (b *bot) runAction(ctx context.Context, q *tgCallbackQuery) string {
+	const invalidButton = "Ce bouton n’est plus valide."
+	action, taskID, ok := strings.Cut(q.Data, ":")
+	if ok && action == "d" {
+		return "Le passage en Done se fait uniquement dans Kandev par Florent. Ce bouton n’est plus disponible."
+	}
+	if len(q.Data) > maxCallbackBytes || !ok || (action != actionMute && action != actionRefresh) ||
+		!callbackTaskID.MatchString(taskID) || !q.Message.hasCallback(q.Data) {
+		return invalidButton
 	}
 	task, err := b.host.Tasks().Get(ctx, taskID)
-	if err != nil || task == nil {
-		return "That task no longer exists."
+	if err != nil || task == nil || task.ID != taskID || task.IsEphemeral {
+		return "Tâche introuvable ou inaccessible."
 	}
-	title := truncateRunes(taskLabel(task), maxTitleRunes)
-	switch action {
-	case actionMute:
-		added, err := b.mute(ctx, taskID)
-		switch {
-		case err != nil:
-			return "Could not mute it: " + truncateRunes(err.Error(), maxReasonRunes)
-		case !added:
-			return title + " is already muted. Send /unmute to undo."
-		default:
-			return "Muted " + title + ". Send /unmute to undo."
+	if action == actionRefresh {
+		if err := b.reply(ctx, q.Message, b.describeTask(ctx, *task)); err != nil {
+			return "Impossible d’envoyer la fiche actualisée."
 		}
-	case actionDone:
-		return b.markDone(ctx, task, title)
+		return "Fiche actualisée."
+	}
+	// Leave room for the notice around a title containing supplementary characters.
+	title := truncateRunes(taskLabel(task), 65)
+	added, err := b.mute(ctx, taskID)
+	switch {
+	case err != nil:
+		return "Impossible de mettre cette tâche en sourdine."
+	case !added:
+		return title + " est déjà en sourdine. Utilisez /unmute pour rétablir les alertes."
 	default:
-		return "This button no longer works."
+		return "Tâche mise en sourdine : " + title + ". Utilisez /unmute pour rétablir les alertes."
 	}
-}
-
-// markDone moves task to its workflow's column for finished work: one named
-// like Done, else the last column. The SDK does not say which step completes
-// tasks.
-func (b *bot) markDone(ctx context.Context, task *pluginsdk.Task, title string) string {
-	steps, err := b.host.Workflows().ListSteps(ctx, task.WorkflowID)
-	if err != nil || len(steps) == 0 {
-		return "Could not read the task's columns."
-	}
-	sort.SliceStable(steps, func(i, j int) bool { return steps[i].Position < steps[j].Position })
-	done := steps[len(steps)-1]
-	for _, s := range steps {
-		if isFinishingColumn(s.Name) {
-			done = s
-			break
-		}
-	}
-	if task.WorkflowStepID == done.ID {
-		return title + " is already in " + done.Name + "."
-	}
-	if _, err := b.host.Tasks().Move(ctx, pluginsdk.MoveTaskInput{TaskID: task.ID, WorkflowStepID: done.ID}); err != nil {
-		return "Could not move it: " + truncateRunes(err.Error(), maxReasonRunes)
-	}
-	return "Moved " + title + " to " + done.Name + "."
 }
 
 func taskLabel(t *pluginsdk.Task) string {
@@ -219,9 +202,9 @@ func (b *bot) findTasks(ctx context.Context, query string) ([]pluginsdk.Task, er
 }
 
 const (
-	taskUsage   = "Usage: /task <words from the title>."
-	muteUsage   = "Usage: /mute <words from the title>. You can also press Mute on an alert."
-	noTaskMatch = "No task matches that. Titles are matched word by word."
+	taskUsage   = "Utilisation : /task <mots du titre>."
+	muteUsage   = "Utilisation : /mute <mots du titre>. Vous pouvez aussi toucher Muter sur une alerte."
+	noTaskMatch = "Aucune tâche correspondante. Chaque mot doit figurer dans le titre."
 )
 
 // taskCommand answers /task: one match in full, or a short list.
@@ -231,7 +214,7 @@ func (b *bot) taskCommand(ctx context.Context, query string) outMessage {
 	}
 	found, err := b.findTasks(ctx, query)
 	if err != nil {
-		return outMessage{Text: "Could not read tasks: " + truncateRunes(err.Error(), maxReasonRunes)}
+		return outMessage{Text: "Impossible de consulter les tâches."}
 	}
 	switch len(found) {
 	case 0:
@@ -239,53 +222,8 @@ func (b *bot) taskCommand(ctx context.Context, query string) outMessage {
 	case 1:
 		return b.describeTask(ctx, found[0])
 	default:
-		return taskList(found, "Several tasks match. Add words to narrow it down:", b.cfg.KandevURL)
+		return taskList(found, "Plusieurs tâches correspondent. Précisez le titre.", b.cfg.KandevURL)
 	}
-}
-
-func (b *bot) describeTask(ctx context.Context, t pluginsdk.Task) outMessage {
-	lines := []string{truncateRunes(taskLabel(&t), maxTitleRunes)}
-	workflow, column := b.taskPlace(ctx, t)
-	if workflow != "" {
-		lines = append(lines, "Workflow: "+workflow)
-	}
-	if column != "" {
-		lines = append(lines, "Column: "+column)
-	}
-	if t.State != "" {
-		lines = append(lines, "State: "+t.State)
-	}
-	if updated, err := time.Parse(time.RFC3339Nano, t.UpdatedAt); err == nil {
-		lines = append(lines, "Updated: "+updated.UTC().Format("2006-01-02 15:04 UTC"))
-	}
-	kind := alertKind("")
-	if t.State == "COMPLETED" {
-		kind = alertCompleted
-	}
-	buttons := append([]linkButton{{Text: "Open task", URL: taskURL(b.cfg.KandevURL, t.ID)}}, taskActions(t.ID, kind)...)
-	return outMessage{Text: capMessage(strings.Join(lines, "\n")), Buttons: buttons}
-}
-
-// taskPlace names the task's workflow and column; empty when unreadable.
-func (b *bot) taskPlace(ctx context.Context, t pluginsdk.Task) (workflow, column string) {
-	if t.WorkflowID == "" {
-		return "", ""
-	}
-	if workflows, _, err := b.host.Workflows().List(ctx, t.WorkspaceID, pluginsdk.Page{Limit: topologyPageSize}); err == nil {
-		for _, wf := range workflows {
-			if wf.ID == t.WorkflowID {
-				workflow = wf.Name
-			}
-		}
-	}
-	if steps, err := b.host.Workflows().ListSteps(ctx, t.WorkflowID); err == nil {
-		for _, s := range steps {
-			if s.ID == t.WorkflowStepID {
-				column = s.Name
-			}
-		}
-	}
-	return workflow, column
 }
 
 func taskList(tasks []pluginsdk.Task, heading, base string) outMessage {
@@ -293,15 +231,17 @@ func taskList(tasks []pluginsdk.Task, heading, base string) outMessage {
 	var buttons []linkButton
 	for i, t := range tasks {
 		if i == maxListedTasks {
-			lines = append(lines, fmt.Sprintf("and %d more", len(tasks)-maxListedTasks))
+			lines = append(lines, fmt.Sprintf("… et %d de plus", len(tasks)-maxListedTasks))
 			break
 		}
 		line := "- " + truncateRunes(taskLabel(&t), maxTitleRunes)
 		if t.State != "" {
-			line += " (" + t.State + ")"
+			line += " (" + taskStateLabel(t.State) + ")"
 		}
 		lines = append(lines, line)
-		buttons = append(buttons, linkButton{Text: truncateRunes(taskLabel(&t), maxButtonTextRunes), URL: taskURL(base, t.ID)})
+		if link := taskURL(base, t.ID); link != "" {
+			buttons = append(buttons, linkButton{Text: truncateRunes(taskLabel(&t), maxButtonTextRunes), URL: link})
+		}
 	}
 	return outMessage{Text: capMessage(strings.Join(lines, "\n")), Buttons: buttons}
 }
@@ -313,7 +253,7 @@ func (b *bot) muteCommand(ctx context.Context, query string) outMessage {
 	}
 	found, err := b.findTasks(ctx, query)
 	if err != nil {
-		return outMessage{Text: "Could not read tasks: " + truncateRunes(err.Error(), maxReasonRunes)}
+		return outMessage{Text: "Impossible de consulter les tâches."}
 	}
 	switch len(found) {
 	case 0:
@@ -323,14 +263,14 @@ func (b *bot) muteCommand(ctx context.Context, query string) outMessage {
 		added, err := b.mute(ctx, found[0].ID)
 		switch {
 		case err != nil:
-			return outMessage{Text: "Could not mute it: " + truncateRunes(err.Error(), maxReasonRunes)}
+			return outMessage{Text: "Impossible de mettre cette tâche en sourdine."}
 		case !added:
-			return outMessage{Text: title + " is already muted."}
+			return outMessage{Text: title + " est déjà en sourdine."}
 		default:
-			return outMessage{Text: "Muted " + title + ". No alerts for it until you send /unmute."}
+			return outMessage{Text: "Tâche mise en sourdine : " + title + ". Utilisez /unmute pour rétablir les alertes."}
 		}
 	default:
-		return taskList(found, "Several tasks match. Add words so only one does:", b.cfg.KandevURL)
+		return taskList(found, "Plusieurs tâches correspondent. Précisez le titre pour en sélectionner une.", b.cfg.KandevURL)
 	}
 }
 
@@ -339,18 +279,18 @@ func (b *bot) muteCommand(ctx context.Context, query string) outMessage {
 func (b *bot) unmuteCommand(ctx context.Context, query string) outMessage {
 	muted, err := b.store.mutedTasks(ctx)
 	if err != nil {
-		return outMessage{Text: "Could not read muted tasks: " + truncateRunes(err.Error(), maxReasonRunes)}
+		return outMessage{Text: "Impossible de consulter les tâches en sourdine."}
 	}
 	if len(muted) == 0 {
-		return outMessage{Text: "No task is muted."}
+		return outMessage{Text: "Aucune tâche en sourdine."}
 	}
 	tasks := b.mutedTaskDetails(ctx, muted)
 	query = strings.TrimSpace(query)
 	if query == "" {
-		lines := []string{"Muted tasks. Send /unmute <words from the title>, or /unmute all:"}
+		lines := []string{"Tâches en sourdine. Utilisez /unmute <mots du titre> ou /unmute all."}
 		for i, t := range tasks {
 			if i == maxListedTasks {
-				lines = append(lines, fmt.Sprintf("and %d more", len(tasks)-maxListedTasks))
+				lines = append(lines, fmt.Sprintf("… et %d de plus", len(tasks)-maxListedTasks))
 				break
 			}
 			lines = append(lines, "- "+truncateRunes(taskLabel(&t), maxTitleRunes))
@@ -378,19 +318,19 @@ func (b *bot) unmuteCommand(ctx context.Context, query string) outMessage {
 		}
 	}
 	if len(ids) == 0 {
-		return outMessage{Text: "No muted task matches that. Send /unmute to list them."}
+		return outMessage{Text: "Aucune tâche en sourdine ne correspond. Utilisez /unmute pour les afficher."}
 	}
 	if err := b.unmute(ctx, ids); err != nil {
-		return outMessage{Text: "Could not unmute: " + truncateRunes(err.Error(), maxReasonRunes)}
+		return outMessage{Text: "Impossible de rétablir les alertes."}
 	}
 	if len(ids) == 1 {
 		for _, t := range tasks {
 			if t.ID == ids[0] {
-				return outMessage{Text: "Unmuted " + truncateRunes(taskLabel(&t), maxTitleRunes) + "."}
+				return outMessage{Text: "Alertes rétablies pour " + truncateRunes(taskLabel(&t), maxTitleRunes) + "."}
 			}
 		}
 	}
-	return outMessage{Text: fmt.Sprintf("Unmuted %d tasks.", len(ids))}
+	return outMessage{Text: fmt.Sprintf("Alertes rétablies pour %d tâches.", len(ids))}
 }
 
 // mutedTaskDetails reads each muted task; one that cannot be read is listed
@@ -402,19 +342,19 @@ func (b *bot) mutedTaskDetails(ctx context.Context, muted mutedList) []pluginsdk
 			tasks = append(tasks, *t)
 			continue
 		}
-		tasks = append(tasks, pluginsdk.Task{ID: id, Title: "Unknown task " + id})
+		tasks = append(tasks, pluginsdk.Task{ID: id, Title: "Tâche inconnue " + id})
 	}
 	return tasks
 }
 
 // botCommands is the command menu Telegram shows when typing "/".
 var botCommands = []tgBotCommand{
-	{Command: "new", Description: "File a task through the triage agent"},
-	{Command: "status", Description: "Running tasks and agents waiting on you"},
-	{Command: "task", Description: "Find a task by title"},
-	{Command: "mute", Description: "Stop alerts for a task"},
-	{Command: "unmute", Description: "List or unmute muted tasks"},
-	{Command: "help", Description: "What the bot can do"},
+	{Command: "status", Description: "Voir les tâches en cours et les demandes en attente"},
+	{Command: "task", Description: "Chercher une tâche par son titre"},
+	{Command: "mute", Description: "Mettre les alertes d’une tâche en sourdine"},
+	{Command: "unmute", Description: "Lister les tâches en sourdine ou rétablir leurs alertes"},
+	{Command: "help", Description: "Afficher l’aide"},
+	{Command: "aide", Description: "Afficher l’aide"},
 }
 
 // registerCommands sets the command menu. It is best effort.
