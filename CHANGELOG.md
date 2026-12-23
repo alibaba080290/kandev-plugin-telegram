@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.4.0] - 2026-12-23
+
+- `/projet` présente en lecture seule les tâches par colonne, les tâches pilotes repérées et les demandes et avis consultatifs en attente. Les boutons ouvrent Kandev.
+- `/aide` et `/help` décrivent le réveil manuel du chef de projet dans sa session Kandev.
+- L’annulation des exécutions concurrentes de CI et Build est limitée aux PR.
+
 ## [0.3.0] - 2026-12-23
 
 - Ajout des outils `request_project_feedback`, `read_project_feedback` et `ack_project_feedback` pour les avis consultatifs liés à une tâche. L’état persiste et le premier avis valide reste disponible après redémarrage.

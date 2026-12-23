@@ -2,7 +2,7 @@
 # Makefile BIN and the id passed to window.registerKandevPlugin in ui/bundle.js.
 id: "kandev-plugin-telegram"
 api_version: 1
-version: "0.3.0"
+version: "0.4.0"
 display_name: "Telegram"
 description: "Consultez les tâches Kandev dans Telegram et recevez des alertes configurables. Les agents peuvent envoyer un message et recueillir des avis consultatifs."
 author: "scottof"

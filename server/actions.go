@@ -354,6 +354,7 @@ func (b *bot) mutedTaskDetails(ctx context.Context, muted mutedList) []pluginsdk
 
 // botCommands is the command menu Telegram shows when typing "/".
 var botCommands = []tgBotCommand{
+	{Command: "projet", Description: "Voir le point de supervision du projet"},
 	{Command: "status", Description: "Voir les tâches en cours et les demandes en attente"},
 	{Command: "task", Description: "Chercher une tâche par son titre"},
 	{Command: "mute", Description: "Mettre les alertes d’une tâche en sourdine"},

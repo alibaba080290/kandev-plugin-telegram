@@ -100,9 +100,13 @@ type fakeData struct {
 	taskGetCalls   int
 	getTaskErr     map[string]error
 
-	workspaces []pluginsdk.Workspace
-	workflows  []pluginsdk.Workflow
-	steps      map[string][]pluginsdk.WorkflowStep
+	workspaces        []pluginsdk.Workspace
+	workflows         []pluginsdk.Workflow
+	steps             map[string][]pluginsdk.WorkflowStep
+	listWorkspacesErr error
+	listWorkflowsErr  error
+	listStepsErr      error
+	workspaceCalls    int
 }
 
 func (h *fakeHost) data() *fakeData { return h.d }
@@ -136,10 +140,20 @@ type fakeWorkspaces struct {
 	d *fakeData
 }
 
-func (f *fakeWorkspaces) List(context.Context, pluginsdk.Page) ([]pluginsdk.Workspace, *pluginsdk.PageInfo, error) {
+func (f *fakeWorkspaces) List(_ context.Context, page pluginsdk.Page) ([]pluginsdk.Workspace, *pluginsdk.PageInfo, error) {
 	f.d.mu.Lock()
 	defer f.d.mu.Unlock()
-	return append([]pluginsdk.Workspace(nil), f.d.workspaces...), &pluginsdk.PageInfo{}, nil
+	f.d.workspaceCalls++
+	if f.d.listWorkspacesErr != nil {
+		return nil, nil, f.d.listWorkspacesErr
+	}
+	items := f.d.workspaces
+	info := &pluginsdk.PageInfo{}
+	if page.Limit > 0 && len(items) > int(page.Limit) {
+		items = items[:page.Limit]
+		info.HasMore = true
+	}
+	return append([]pluginsdk.Workspace(nil), items...), info, nil
 }
 
 type fakeWorkflows struct {
@@ -150,6 +164,9 @@ type fakeWorkflows struct {
 func (f *fakeWorkflows) List(_ context.Context, workspaceID string, _ pluginsdk.Page) ([]pluginsdk.Workflow, *pluginsdk.PageInfo, error) {
 	f.d.mu.Lock()
 	defer f.d.mu.Unlock()
+	if f.d.listWorkflowsErr != nil {
+		return nil, nil, f.d.listWorkflowsErr
+	}
 	var out []pluginsdk.Workflow
 	for _, wf := range f.d.workflows {
 		if wf.WorkspaceID == workspaceID {
@@ -162,6 +179,9 @@ func (f *fakeWorkflows) List(_ context.Context, workspaceID string, _ pluginsdk.
 func (f *fakeWorkflows) ListSteps(_ context.Context, workflowID string) ([]pluginsdk.WorkflowStep, error) {
 	f.d.mu.Lock()
 	defer f.d.mu.Unlock()
+	if f.d.listStepsErr != nil {
+		return nil, f.d.listStepsErr
+	}
 	return append([]pluginsdk.WorkflowStep(nil), f.d.steps[workflowID]...), nil
 }
 
@@ -190,7 +210,7 @@ func (f *fakeTasks) Get(_ context.Context, id string) (*pluginsdk.Task, error) {
 	return nil, errors.New("task not found")
 }
 
-// List filters by state only and returns tasks newest first, like the host.
+// List returns matching tasks newest first, like the host.
 func (f *fakeTasks) List(_ context.Context, filter pluginsdk.TaskFilter, page pluginsdk.Page) ([]pluginsdk.Task, *pluginsdk.PageInfo, error) {
 	f.d.mu.Lock()
 	defer f.d.mu.Unlock()
@@ -200,9 +220,12 @@ func (f *fakeTasks) List(_ context.Context, filter pluginsdk.TaskFilter, page pl
 	}
 	var out []pluginsdk.Task
 	for _, t := range f.d.tasks {
-		if len(filter.States) == 0 || slices.Contains(filter.States, t.State) {
-			out = append(out, t)
+		if (len(filter.States) > 0 && !slices.Contains(filter.States, t.State)) ||
+			(len(filter.WorkspaceIDs) > 0 && !slices.Contains(filter.WorkspaceIDs, t.WorkspaceID)) ||
+			(t.ArchivedAt != nil && !filter.IncludeArchived) || (t.IsEphemeral && !filter.IncludeEphemeral) {
+			continue
 		}
+		out = append(out, t)
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].UpdatedAt > out[j].UpdatedAt })
 	f.d.taskListCalls++

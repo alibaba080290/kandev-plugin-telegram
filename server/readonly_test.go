@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/kandev/kandev/pkg/pluginsdk"
@@ -16,7 +17,7 @@ func TestTelegramTaskWorkflowsAreReadOnly(t *testing.T) {
 	p.UnimplementedPlugin.SetHost(host)
 	p.bot = b
 
-	commands := []string{"/status", "/task fix", "/mute fix", "/unmute all", "/help", "/aide", "/new exemple"}
+	commands := []string{"/status", "/projet", "/project", "/task fix", "/mute fix", "/unmute all", "/help", "/aide", "/new exemple"}
 	for i, command := range commands {
 		b.handleUpdate(ctx, privateText(int64(i+1), 42, command))
 	}
@@ -24,6 +25,10 @@ func TestTelegramTaskWorkflowsAreReadOnly(t *testing.T) {
 	for _, data := range []string{"m:task-1", "d:task-1", "x:task-1"} {
 		require.NotEmpty(t, press(t, b, tg, 42, data))
 	}
+	for _, data := range []string{"p:x", "projet", "inconnu:x", "r:" + strings.Repeat("a", 63)} {
+		require.Equal(t, "Ce bouton n’est plus valide.", press(t, b, tg, 42, data))
+	}
+	require.Len(t, tg.sentMessages(), len(commands))
 	require.Equal(t, "Fiche actualisée.", press(t, b, tg, 42, "r:task-1"))
 	b.handleUpdate(ctx, privateText(20, 42, "/unmute all"))
 

@@ -1,4 +1,4 @@
-# Recettes TG-V2a et TG-V2b sur bot et Kandev de test
+# Recettes TG-V2a, TG-V2b et TG-V2c sur bot et Kandev de test
 
 Florent fournit un bot Telegram et une instance Kandev distincts de la production. Utilisez un seul poller pour le bot de test. Notez le SHA du commit, le nom de l’archive, la version de Kandev et les résultats des étapes. Gardez les jetons et les identifiants réels hors des traces et captures.
 
@@ -41,3 +41,16 @@ Utilisez le paquet 0.3.0 et des tâches factices. Notez le SHA du commit, la ver
 7. Si l’URL de test fait refuser le bouton d’ouverture, vérifiez le repli et, lorsque le texte libre est activé, la réponse au message réellement reçu.
 
 Identifiez la preuve de cette recette comme **TG-V2B-QA-R01**. Si l’environnement manque, consignez la réserve comme non réalisée. Avant tout déploiement, les réserves TG-V2A-QA-R01 et TG-V2B-QA-R01 restent à lever sur un environnement de test, dont la compatibilité avec Kandev 0.109.0 et le comportement de `reply_markup`.
+
+## Supervision et réveil TG-V2c
+
+Utilisez le paquet 0.4.0 sur le bot et le Kandev de test. Vérifiez le périmètre de lecture des tâches et des interactions affiché par Kandev.
+
+1. Préparez des tâches factices dans plusieurs colonnes, avec une tâche pilote et au moins une enfant active. Laissez une demande humaine et un avis consultatif en attente.
+2. Envoyez `/projet` en privé depuis un compte autorisé. Comparez les décomptes avec Kandev, vérifiez l’ordre des colonnes et le fuseau horaire. Vérifiez le titre et la colonne de la tâche pilote, la demande humaine, le code et l’échéance de l’avis consultatif.
+3. Ouvrez les liens Kandev, demandes et tâche pilote. Vérifiez leurs destinations et l’état inchangé des tâches et interactions. Si le décompte est partiel ou le message tronqué, vérifiez que le message l’indique.
+4. Videz temporairement l’URL Kandev dans les réglages de test. Vérifiez que `/projet` affiche le récapitulatif et signale l’absence de lien. Rétablissez l’URL.
+5. Envoyez `/projet` en privé depuis un compte hors liste, puis dans un groupe depuis un compte autorisé. Vérifiez le silence du bot et l’absence d’effet dans Kandev.
+6. Envoyez `/aide` et `/help`. Suivez le parcours décrit jusqu’à la session de la tâche pilote ou de la tâche concernée. Envoyez-y un message factice, ou relancez la session dans Kandev si nécessaire. Vérifiez la reprise dans Kandev. Les questions et les approbations officielles sont traitées dans Kandev.
+
+Identifiez la preuve comme **TG-V2C-QA-R01**. Si le bot ou Kandev de test manque, consignez la recette comme non réalisée. Les recettes TG-V2a, TG-V2b et TG-V2c doivent être validées avant tout déploiement.
