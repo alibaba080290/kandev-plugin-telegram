@@ -1,6 +1,6 @@
 # Recettes TG-V2a, TG-V2b et TG-V2c sur bot et Kandev de test
 
-Le mainteneur fournit un bot Telegram et une instance Kandev distincts de la production. Utilisez un seul poller pour le bot de test. Notez le SHA du commit, le nom de l’archive, les résultats des étapes. Consignez la version de Kandev dans les preuves internes de recette. Gardez les jetons et les identifiants réels hors des traces et captures.
+Le mainteneur fournit un bot Telegram et une instance Kandev distincts de la production. Utilisez un seul poller pour le bot de test. Notez le SHA du commit, le nom de l’archive et les résultats des étapes. Consignez la version de Kandev dans les preuves internes de recette. Gardez les jetons et les identifiants réels hors des traces et captures.
 
 ## Installation et interface
 

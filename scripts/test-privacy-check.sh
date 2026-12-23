@@ -97,4 +97,37 @@ grep -Eq '^commit [0-9a-f]+: fixture avec espaces.txt: ipv4-privee$' "$tmp/outpu
 grep -Eq '^commit [0-9a-f]+: message: chemin-hote$' "$tmp/output"
 grep -Eq '^commit [0-9a-f]+: identité: hote-local$' "$tmp/output"
 ! grep -Eq '10\.24\.0\.7|fixture-user@localhost|/opt/fixture' "$tmp/output" || exit 1
+
+mkdir "$tmp/identities"
+cd "$tmp/identities"
+git init -q
+git config core.hooksPath /dev/null
+git config user.name 'Kandev Dev Tools'
+git config user.email kandev-agent@localhost
+identity='Kandev Dev Tools <kandev-agent@localhost>'
+git commit --allow-empty -qm 'Identités Dev Tools'
+run 0 --history
+
+GIT_AUTHOR_NAME='Fixture Kandev Dev Tools' GIT_COMMITTER_NAME='kandev Dev Tools' \
+    git commit --allow-empty -qm 'Même adresse, noms différents'
+other_names=$(git rev-parse --short HEAD)
+GIT_COMMITTER_EMAIL=fixture-user@localhost git commit --allow-empty -qm 'Committer différent'
+other_committer=$(git rev-parse --short HEAD)
+
+printf '%s\n' "$identity" > identity.txt
+git add -- identity.txt
+git commit -qm "$identity"
+identity_in_content=$(git rev-parse --short HEAD)
+run 1 --history
+grep -Fqx "commit $identity_in_content: message: hote-local" "$tmp/output"
+grep -Fqx "commit $identity_in_content: identity.txt: hote-local" "$tmp/output"
+grep -E ': identité: hote-local$' "$tmp/output" > "$tmp/actual-identities"
+printf '%s\n' "commit $other_committer: identité: hote-local" \
+    "commit $other_names: identité: hote-local" "commit $other_names: identité: hote-local" \
+    > "$tmp/expected-identities"
+diff -u "$tmp/expected-identities" "$tmp/actual-identities"
+! grep -Fq 'kandev-agent@localhost' "$tmp/output" || exit 1
+detect hote-local "$identity"
+! grep -Fq 'kandev-agent@localhost' "$tmp/output" || exit 1
+
 printf '%s\n' 'Tests de confidentialité réussis.'

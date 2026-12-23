@@ -59,7 +59,7 @@ allowed() {
     case "$2" in
         email)
             case "$3" in
-                noreply@github.com|*@users.noreply.github.com|*@localhost|\
+                noreply@github.com|*@users.noreply.github.com|\
                 *@example|*@example.com|*@example.net|*@example.org|\
                 *.example|*.example.com|*.example.net|*.example.org|*.test|*.invalid|*.localhost)
                     return 0 ;;
@@ -197,13 +197,17 @@ case "$mode" in
         if [ "$mode" = tree ]; then
             scan_tree
         else
+            # CONF-01 (décision du mainteneur du 2026-12-23) : identité exacte des commits locaux Dev Tools.
+            devtools_identity='Kandev Dev Tools <kandev-agent@localhost>'
             git rev-list HEAD > "$tmp/commits" 2>/dev/null || fail
             while IFS= read -r commit; do
                 label="commit $(git rev-parse --short "$commit" 2>/dev/null)" || fail
                 git show -s --format=%B "$commit" -- > "$tmp/meta" 2>/dev/null || fail
                 scan "$tmp/meta" '' "$label: message"
                 git show -s --format='%an <%ae>%n%cn <%ce>' "$commit" -- > "$tmp/meta" 2>/dev/null || fail
-                scan "$tmp/meta" '' "$label: identité"
+                grep -vxF -- "$devtools_identity" "$tmp/meta" > "$tmp/identities" 2>/dev/null ||
+                    [ "$?" -eq 1 ] || fail
+                scan "$tmp/identities" '' "$label: identité"
                 scan_added_lines
             done < "$tmp/commits"
         fi ;;
