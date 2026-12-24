@@ -37,9 +37,17 @@ HTTP_TIMEOUT = 8
 BOT_CONNECT_TIMEOUT = 60
 BOT_CONNECT_INTERVAL = 2
 
+_CLEANUP = False
+# None outside the part of a run that owns the target and publishes a receipt.
+_SIGNALLED = None
+
 
 class Refused(Exception):
     """Fixed diagnostic codes safe to return to an agent."""
+
+
+class Interrupted(BaseException):
+    """Cancellation that must bypass recoverable integration errors."""
 
 
 def arguments(argv):
@@ -434,6 +442,7 @@ def utc_now():
 
 
 def run(cfg, artifact, package_path, redact_terms, *, label="REAL"):
+    global _CLEANUP, _SIGNALLED
     with locked(cfg["lock_file"]):
         target = Target(cfg)
         target.verify(initial=True)
@@ -447,43 +456,53 @@ def run(cfg, artifact, package_path, redact_terms, *, label="REAL"):
         }
         samples = []
         try:
-            target.start()
-            if target.verify()["State"]["Running"] is not True:
-                raise Refused("start_unverified")
-            with MemorySamples(target) as samples:
-                execute_suite(cfg, target, artifact, package, report)
-        except Refused as failure:
-            report["errors"].append(str(failure))
-        except (OSError, KeyError, TypeError, ValueError, AttributeError):
-            report["errors"].append("integration_response_unverified")
-        finally:
             try:
-                target.stop()
-            except (Refused, OSError, KeyError, TypeError, ValueError, AttributeError):
-                report["errors"].append("stop_unverified")
+                _SIGNALLED = False
+                target.start()
+                if target.verify()["State"]["Running"] is not True:
+                    raise Refused("start_unverified")
+                with MemorySamples(target) as samples:
+                    try:
+                        execute_suite(cfg, target, artifact, package, report)
+                    finally:
+                        _CLEANUP = True
+            except Interrupted:
+                _SIGNALLED = True
+            except Refused as failure:
+                report["errors"].append(str(failure))
+            except (OSError, KeyError, TypeError, ValueError, AttributeError):
+                report["errors"].append("integration_response_unverified")
+            finally:
+                _CLEANUP = True
+                try:
+                    target.stop()
+                except (Refused, OSError, KeyError, TypeError, ValueError, AttributeError):
+                    report["errors"].append("stop_unverified")
 
-        report["memory"] = {
-            "method": "docker stats --no-stream",
-            "samples": len(samples), "max_bytes": max(samples, default=None),
-        }
-        if not samples:
-            report["errors"].append("memory_unmeasured")
-        try:
-            raw_log = target.logs()
-        except Refused:
-            raw_log = ""
-            report["errors"].append("logs_unavailable")
-        log = redact(raw_log, [*redact_terms, str(target.port)])
-        if report["errors"] or any(case["result"] == "failed" for case in report["scenarios"]):
-            report["result"] = "failed"
-        elif not report["kandev_version"] or any(case["result"] != "passed" for case in report["scenarios"]):
-            report["result"] = "incomplete"
-        else:
-            report["result"] = "passed"
-        report["ended_at"] = utc_now()
-        report["log_sha256"] = sha256(log.encode())
-        report["receipt_sha256"] = receipt_hash(report)
-        return publish(cfg["reports_dir"], report, log)
+            report["memory"] = {
+                "method": "docker stats --no-stream",
+                "samples": len(samples), "max_bytes": max(samples, default=None),
+            }
+            if not samples:
+                report["errors"].append("memory_unmeasured")
+            try:
+                raw_log = target.logs()
+            except Refused:
+                raw_log = ""
+                report["errors"].append("logs_unavailable")
+            log = redact(raw_log, [*redact_terms, str(target.port)])
+            if report["errors"] or any(case["result"] == "failed" for case in report["scenarios"]):
+                report["result"] = "failed"
+            elif not report["kandev_version"] or any(case["result"] != "passed" for case in report["scenarios"]):
+                report["result"] = "incomplete"
+            else:
+                report["result"] = "passed"
+            report["ended_at"] = utc_now()
+            report["log_sha256"] = sha256(log.encode())
+            return publish(cfg["reports_dir"], report, log)
+        finally:
+            _CLEANUP = False
+            _SIGNALLED = None
 
 
 def publish(root, report, log):
@@ -491,25 +510,36 @@ def publish(root, report, log):
     with tempfile.TemporaryDirectory(dir=root, prefix=".pending-") as work:
         staging = Path(work) / "run"
         staging.mkdir(mode=0o700)
-        (staging / "report.json").write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
-        rows = [f"# Recette {report['label']}", "", f"- SHA testé `{report['sha']}`",
-                f"- Résultat `{report['result']}`", f"- Image `{report['image_id']}`",
-                f"- Version Kandev observée `{report['kandev_version']}`",
-                f"- SDK `{report['sdk_commit']}`", f"- Plugin `{report['plugin_version']}`",
-                f"- Empreinte du rapport `{report['receipt_sha256']}`", "",
-                "| Scénario | SIMULÉ | RÉEL |", "| --- | --- | --- |"]
-        for case in report["scenarios"]:
-            result = case["result"]
-            simulated, real = ("Voir le banc", result) if report["label"] == "REAL" else (result, "À recetter")
-            rows.append(f"| {case['id']} | {simulated} | {real} |")
-        rows.extend(["", f"- Mémoire maximum échantillonnée (octets) `{report['memory']['max_bytes']}`",
-                     f"- Journal expurgé `{report['log_sha256']}`",
-                     f"- Écarts `{', '.join(report['errors']) or 'aucun'}`", "",
-                     f"Reproduction avec le contrôleur administré.\n\n```sh\n{report['command']}\n```"])
-        (staging / "report.md").write_text("\n".join(rows) + "\n")
         (staging / "run.log").write_text(log)
+        if not _SIGNALLED:
+            write_reports(staging, report)
+        # A first signal while staging the reports requires updating both formats.
+        if _SIGNALLED:
+            report["result"] = "interrupted"
+            report["errors"].append("interrupted")
+            write_reports(staging, report)
         staging.rename(root / run_id)
     return run_id
+
+
+def write_reports(staging, report):
+    report["receipt_sha256"] = receipt_hash(report)
+    (staging / "report.json").write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
+    rows = [f"# Recette {report['label']}", "", f"- SHA testé `{report['sha']}`",
+            f"- Résultat `{report['result']}`", f"- Image `{report['image_id']}`",
+            f"- Version Kandev observée `{report['kandev_version']}`",
+            f"- SDK `{report['sdk_commit']}`", f"- Plugin `{report['plugin_version']}`",
+            f"- Empreinte du rapport `{report['receipt_sha256']}`", "",
+            "| Scénario | SIMULÉ | RÉEL |", "| --- | --- | --- |"]
+    for case in report["scenarios"]:
+        result = case["result"]
+        simulated, real = ("Voir le banc", result) if report["label"] == "REAL" else (result, "À recetter")
+        rows.append(f"| {case['id']} | {simulated} | {real} |")
+    rows.extend(["", f"- Mémoire maximum échantillonnée (octets) `{report['memory']['max_bytes']}`",
+                 f"- Journal expurgé `{report['log_sha256']}`",
+                 f"- Écarts `{', '.join(report['errors']) or 'aucun'}`", "",
+                 f"Reproduction avec le contrôleur administré.\n\n```sh\n{report['command']}\n```"])
+    (staging / "report.md").write_text("\n".join(rows) + "\n")
 
 
 def main(argv):
@@ -540,7 +570,12 @@ def main(argv):
 
 
 def interrupted(_signum, _frame):
-    raise Refused("interrupted")
+    global _SIGNALLED
+    already_signalled = _SIGNALLED
+    if _SIGNALLED is not None:
+        _SIGNALLED = True
+    if not _CLEANUP and not already_signalled:
+        raise Interrupted("interrupted")
 
 
 if __name__ == "__main__":
@@ -548,7 +583,7 @@ if __name__ == "__main__":
         signal.signal(sig, interrupted)
     try:
         sys.exit(main(sys.argv[1:]))
-    except Refused as reason:
+    except (Refused, Interrupted) as reason:
         print(json.dumps({"status": "blocked", "reason": str(reason)}), file=sys.stderr)
         sys.exit(2)
     except (OSError, KeyError, TypeError, ValueError, AttributeError):

@@ -26,6 +26,8 @@ sudo install -o "$controller_account" -m 0600 config.example "$controller_config
 
 Personnaliser la copie locale en dehors de Git. Choisir `memory_mib` et `cpu_millis` selon les ressources admises pour TEST. Diriger `lock_file` vers un fichier de verrou existant ou créable dans un répertoire administré et partagé avec les autres contrôleurs lourds. Configurer ces contrôleurs avec le même verrou avant tout run. Les durées maximales du service doivent couvrir les scénarios, dont l’attente d’expiration d’une heure. Prévoir une vérification d’arrêt de TEST par le superviseur si le processus est tué sans exécuter son nettoyage.
 
+Pour interrompre un run, le superviseur envoie SIGTERM et accorde au minimum 45 secondes avant SIGKILL. Le délai couvre l’arrêt Docker demandé avec `--time 10`, le délai de commande de 30 secondes et une marge de publication. Prévoir une fenêtre plus longue si les commandes de vérification ou de collecte risquent d’atteindre leur propre délai.
+
 Créer les fichiers privés en mode `0600`, avec le compte du contrôleur comme propriétaire. Le fichier du jeton contient uniquement le jeton du bot TEST. Le fichier d’authentification contient un objet JSON avec les seuls en-têtes admis `Authorization`, `Cookie` et `Origin` selon l’authentification TEST validée. Le fichier d’expurgation contient une valeur littérale par ligne, dont les identifiants Telegram utilisés, valeurs de cookies, chemins locaux et autres valeurs sensibles susceptibles d’être journalisées. Inscrire aussi les variantes effectivement susceptibles d’être émises par le runtime. Les outils MCP doivent éviter de retourner les valeurs de configuration et les logs bruts.
 
 Configurer `scenario_driver` avec le chemin absolu de l’adaptateur hôte approuvé, si disponible. Cet exécutable appartient au mainteneur ou au compte du contrôleur et utilise le [contrat des scénarios](suite/README.md). Valider sur TEST les routes HTTP, l’authentification, les appels d’outils et les fixtures. Laisser la valeur à `null` tant que ce contrat est incomplet. Les scénarios dépendants restent indisponibles dans le reçu.
@@ -42,6 +44,8 @@ sudo -u "$controller_account" env KANDEV_QA_CONFIG="$controller_config_file" \
 ```
 
 Le contrôleur imprime l’identifiant du run, le résultat et l’empreinte du reçu. Lire les preuves avec `receipt --run ID` et `logs --run ID`. Après toute exécution, vérifier que le conteneur TEST est arrêté et consigner le maximum mémoire observé, la cadence et le nombre d’échantillons. Conserver les preuves dans l’espace administré.
+
+Pour `run`, le code 0 correspond à un reçu `passed`. Le code 1 accompagne un reçu `failed`, `incomplete` ou `interrupted`. Une interruption avant le démarrage de TEST renvoie un statut `blocked` avec le motif `interrupted` et le code 2, sans reçu. Si un reçu indique `stop_unverified`, vérifier l’arrêt de TEST côté superviseur.
 
 Prévoir dans la durée du service une fenêtre fixe de 60 secondes pour la connexion du bot après l’installation et une seconde fenêtre identique après le redémarrage. Le contrôleur sonde immédiatement et attend deux secondes au plus entre deux essais. Le reçu indique `test_bot_not_connected` si le bot n’a pas confirmé sa connexion à l’expiration de la fenêtre.
 

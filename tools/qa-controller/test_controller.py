@@ -3,6 +3,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import signal
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -250,6 +251,165 @@ class ControllerTest(unittest.TestCase):
         for args in (["run", "--sha", "bad"], ["logs", "--run", "../bad"], ["restart"], ["status", "foreign"]):
             with self.subTest(args=args), self.assertRaises(controller.Refused):
                 controller.arguments(args)
+
+    def signal_run(self, *_args, **_kwargs):
+        controller.interrupted(signal.SIGTERM, None)
+
+    def test_connected_propagates_interrupt_on_first_probe(self):
+        sleeps = self.fake_clock()
+        api = controller.Kandev(8090, {})
+        with patch.object(api, "request", side_effect=self.signal_run) as request:
+            with self.assertRaisesRegex(BaseException, "^interrupted$") as caught:
+                api.connected()
+        request.assert_called_once()
+        self.assertEqual(sleeps, [])
+        self.assertNotIsInstance(caught.exception, Exception)
+
+    def test_ready_propagates_interrupt_on_first_probe(self):
+        sleeps = self.fake_clock()
+        api = controller.Kandev(8090, {})
+        with patch.object(api, "request", side_effect=self.signal_run) as request:
+            with self.assertRaisesRegex(BaseException, "^interrupted$") as caught:
+                api.ready()
+        request.assert_called_once()
+        self.assertEqual(sleeps, [])
+        self.assertNotIsInstance(caught.exception, Exception)
+
+    def request_for_interrupt_run(self, method, route, **_kwargs):
+        if (method, route) == ("GET", "/health"):
+            return b"{}"
+        plugin = {
+            "id": controller.PLUGIN, "version": self.artifact["plugin_version"],
+            "api_version": 1, "status": "active",
+            "capabilities": {"api_read": ["tasks", "interactions", "workflows", "workspaces", "repositories"]},
+            "agent_tools": [{"name": name} for name in sorted(controller.TOOL_NAMES)],
+        }
+        if (method, route) == ("POST", "/api/plugins/install"):
+            return json.dumps({"plugin": plugin}).encode()
+        if (method, route) == ("GET", controller.PLUGIN_ROUTE):
+            return json.dumps(plugin).encode()
+        self.assertEqual((method, route), ("GET", controller.PLUGIN_ROUTE + "/webhooks/status"))
+        return BOT_CONNECTED
+
+    def run_interrupt_fixture(self, request=None):
+        headers = self.root / "headers"
+        headers.write_text("{}")
+        headers.chmod(0o600)
+        self.config["headers_file"] = headers
+        sensitive = [TOKEN, CID, "fixture-kandev", "fixture-network", "fixture-volume", str(self.root)]
+        with patch.object(controller.Kandev, "request", side_effect=request or self.request_for_interrupt_run):
+            run = controller.run(self.config, self.artifact, self.package, sensitive, label="SIMULATED")
+        return self.config["reports_dir"] / run
+
+    def test_interrupt_stops_scenario_driver_and_skips_restart(self):
+        driver = self.root / "fixture-driver"
+        self.config["scenario_driver"] = driver
+        self.config["bot_token_file"] = self.root / "bot"
+        original_command = controller.command
+        driven = []
+
+        def command(args, error, **kwargs):
+            if args == [str(driver)]:
+                driven.append(json.loads(kwargs["stdin"])["id"])
+                self.signal_run()
+            return original_command(args, error, **kwargs)
+
+        with patch.object(controller, "command", side_effect=command):
+            directory = self.run_interrupt_fixture()
+        report = json.loads((directory / "report.json").read_text())
+        first_case = next(case for case in json.loads(controller.SUITE_FILE.read_text())
+                          if case["phase"] == "before_restart" and not case.get("manual"))
+        self.assertEqual(driven, [first_case["id"]])
+        self.assertNotIn(["container", "restart", "--time", "10", CID], self.commands())
+        self.assertIn(["container", "stop", "--time", "10", CID], self.commands())
+        self.assertEqual([case["id"] for case in report["scenarios"]], ["installation-et-handshake", "bot-connecte"])
+        self.assertEqual(report["result"], "interrupted")
+        self.assertEqual(report["errors"], ["interrupted"])
+
+    def test_interrupt_during_bot_probe_publishes_clean_receipt_and_releases_lock(self):
+        sleeps = self.fake_clock()
+
+        def request(method, route, **kwargs):
+            if route.endswith("/webhooks/status"):
+                self.signal_run()
+            return self.request_for_interrupt_run(method, route, **kwargs)
+
+        original_command = controller.command
+        sensitive_terms = [TOKEN, CID, "fixture-kandev", "fixture-network", "fixture-volume", str(self.root)]
+        sensitive_log = " ".join([*sensitive_terms, "8090"])
+
+        def command(args, error, **kwargs):
+            output = original_command(args, error, **kwargs)
+            if args[:3] == ["docker", "container", "logs"]:
+                return output + sensitive_log.encode()
+            return output
+
+        with patch.object(controller, "command", side_effect=command):
+            directory = self.run_interrupt_fixture(request=request)
+        self.assertIn(["container", "stop", "--time", "10", CID], self.commands())
+        self.assertFalse(json.loads(self.docker_record.read_text())["State"]["Running"])
+        with self.config["lock_file"].open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        report = json.loads((directory / "report.json").read_text())
+        self.assertEqual(report["result"], "interrupted")
+        self.assertEqual(report["errors"], ["interrupted"])
+        self.assertEqual([case["id"] for case in report["scenarios"]], ["installation-et-handshake"])
+        self.assertEqual(sleeps, [])
+        self.assertIn("Résultat `interrupted`", (directory / "report.md").read_text())
+        self.assertEqual(report["receipt_sha256"], controller.receipt_hash(report))
+        log = (directory / "run.log").read_bytes()
+        self.assertEqual(report["log_sha256"], controller.sha256(log))
+        self.assertIn(b"[REDACTED]", log)
+        self.assertNotIn("signal", report)
+        for name in ("report.json", "report.md", "run.log"):
+            result = (directory / name).read_text()
+            for term in sensitive_terms:
+                self.assertNotIn(term, result)
+            self.assertNotRegex(result, r"(?<![0-9a-f])8090(?![0-9a-f])")
+
+    def test_interrupt_during_final_stop_allows_stop_to_complete(self):
+        original_stop = controller.Target.stop
+
+        def stop(target):
+            self.signal_run()
+            self.signal_run()
+            original_stop(target)
+
+        with patch.object(controller.Target, "stop", autospec=True, side_effect=stop):
+            directory = self.run_interrupt_fixture()
+        self.assertIn(["container", "stop", "--time", "10", CID], self.commands())
+        self.assertFalse(json.loads(self.docker_record.read_text())["State"]["Running"])
+        report = json.loads((directory / "report.json").read_text())
+        self.assertEqual(report["result"], "interrupted")
+        self.assertEqual(report["errors"], ["interrupted"])
+
+    def test_interrupt_during_staging_is_in_published_receipt(self):
+        original_write = Path.write_text
+
+        def write(path, data, *args, **kwargs):
+            result = original_write(path, data, *args, **kwargs)
+            if path.name == "report.json" and json.loads(data)["result"] != "interrupted":
+                self.signal_run()
+            return result
+
+        with patch.object(Path, "write_text", autospec=True, side_effect=write):
+            directory = self.run_interrupt_fixture()
+        report = json.loads((directory / "report.json").read_text())
+        self.assertEqual(report["result"], "interrupted")
+        self.assertEqual(report["errors"], ["interrupted"])
+        self.assertEqual(report["receipt_sha256"], controller.receipt_hash(report))
+        self.assertIn("Résultat `interrupted`", (directory / "report.md").read_text())
+        self.assertEqual(list(self.config["reports_dir"].iterdir()), [directory])
+
+    def test_interrupt_before_start_releases_lock_without_receipt(self):
+        with patch.object(controller.Target, "limit", side_effect=self.signal_run):
+            with self.assertRaisesRegex(BaseException, "^interrupted$") as caught:
+                self.run_interrupt_fixture()
+        self.assertNotIn(["container", "start", CID], self.commands())
+        self.assertEqual(list(self.config["reports_dir"].iterdir()), [])
+        with self.config["lock_file"].open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        self.assertNotIsInstance(caught.exception, Exception)
 
     def test_expurgation_and_deterministic_hash(self):
         raw = "auth=fixture-secret chat_id=42 token 123:" + "x" * 35
