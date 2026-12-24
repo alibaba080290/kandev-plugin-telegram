@@ -14,6 +14,8 @@ IMAGE = "sha256:" + "b" * 64
 CID = "c" * 64
 TOKEN = "fixture-secret"
 FIXTURE = Path(__file__).with_name("test-fake-docker")
+BOT_STARTING = b'{"configured":true,"running":true,"connected":false}'
+BOT_CONNECTED = b'{"configured":true,"running":true,"connected":true}'
 
 
 class ControllerTest(unittest.TestCase):
@@ -72,6 +74,34 @@ class ControllerTest(unittest.TestCase):
 
     def commands(self):
         return [json.loads(line) for line in self.trace.read_text().splitlines()]
+
+    def fake_clock(self):
+        sleeps = []
+        patcher = patch.object(controller, "time")
+        clock = patcher.start()
+        self.addCleanup(patcher.stop)
+        clock.monotonic.side_effect = lambda: sum(sleeps)
+        clock.sleep.side_effect = sleeps.append
+        return sleeps
+
+    def test_connected_retries_until_bot_is_ready(self):
+        sleeps = self.fake_clock()
+        api = controller.Kandev(8090, {})
+        replies = [BOT_STARTING, controller.Refused("test_http_unexpected_status"),
+                   b"{", b"null", b'{"configured":true,"running":true,"connected":1}', BOT_CONNECTED]
+        with patch.object(api, "request", side_effect=replies) as request:
+            api.connected()
+        self.assertEqual(request.call_count, len(replies))
+        self.assertEqual(sleeps, [2] * 5)
+
+    def test_connected_refuses_at_deadline(self):
+        sleeps = self.fake_clock()
+        api = controller.Kandev(8090, {})
+        with patch.object(api, "request", return_value=BOT_STARTING) as request:
+            with self.assertRaisesRegex(controller.Refused, "^test_bot_not_connected$"):
+                api.connected()
+        self.assertEqual(request.call_count, 30)
+        self.assertEqual(sleeps, [2] * 30)
 
     def test_refuses_wrong_name_label_image_and_mount(self):
         for changed in ("name", "label", "image", "mount"):
@@ -152,6 +182,69 @@ class ControllerTest(unittest.TestCase):
         self.assertIn(["container", "stop", "--time", "10", CID], self.commands())
         self.assertEqual(report["result"], "incomplete")
         self.assertEqual(report["memory"]["max_bytes"], 10 * 1024**2)
+
+    def run_with_bot_restart(self, connected_after_restart):
+        headers = self.root / "headers"
+        headers.write_text("{}")
+        headers.chmod(0o600)
+        self.config["headers_file"] = headers
+        plugin = {
+            "id": controller.PLUGIN, "version": self.artifact["plugin_version"],
+            "api_version": 1, "status": "active",
+            "capabilities": {"api_read": ["tasks", "interactions", "workflows", "workspaces", "repositories"]},
+            "agent_tools": [{"name": name} for name in sorted(controller.TOOL_NAMES)],
+        }
+        probes = []
+
+        def request(method, route, **_kwargs):
+            if (method, route) == ("GET", "/health"):
+                return b"{}"
+            if (method, route) == ("POST", "/api/plugins/install"):
+                return json.dumps({"plugin": plugin}).encode()
+            if (method, route) == ("GET", controller.PLUGIN_ROUTE):
+                return json.dumps(plugin).encode()
+            self.assertEqual((method, route), ("GET", controller.PLUGIN_ROUTE + "/webhooks/status"))
+            restarted = ["container", "restart", "--time", "10", CID] in self.commands()
+            probes.append(restarted)
+            if probes == [False, True] or (restarted and not connected_after_restart):
+                return BOT_STARTING
+            return BOT_CONNECTED
+
+        with patch.object(controller.Kandev, "request", side_effect=request):
+            run = controller.run(self.config, self.artifact, self.package, [TOKEN], label="SIMULATED")
+        commands = self.commands()
+        self.assertLess(commands.index(["container", "restart", "--time", "10", CID]),
+                        commands.index(["container", "stop", "--time", "10", CID]))
+        self.assertFalse(json.loads(self.docker_record.read_text())["State"]["Running"])
+        report = json.loads((self.config["reports_dir"] / run / "report.json").read_text())
+        return report, probes
+
+    def test_suite_waits_for_bot_after_restart(self):
+        sleeps = self.fake_clock()
+        report, probes = self.run_with_bot_restart(connected_after_restart=True)
+        self.assertEqual(probes, [False, True, True])
+        self.assertEqual(sleeps, [2])
+        self.assertEqual(report["errors"], [])
+        cases = json.loads(controller.SUITE_FILE.read_text())
+        self.assertEqual([case["id"] for case in report["scenarios"]], [
+            "installation-et-handshake", "bot-connecte",
+            *(case["id"] for case in cases if case["phase"] == "before_restart"),
+            "redemarrage-et-handshake",
+            *(case["id"] for case in cases if case["phase"] == "after_restart"),
+        ])
+
+    def test_suite_stops_container_when_bot_never_connects_after_restart(self):
+        sleeps = self.fake_clock()
+        report, probes = self.run_with_bot_restart(connected_after_restart=False)
+        self.assertEqual(probes, [False] + [True] * 30)
+        self.assertEqual(sleeps, [2] * 30)
+        self.assertEqual(report["result"], "failed")
+        self.assertEqual(report["errors"], ["test_bot_not_connected"])
+        cases = json.loads(controller.SUITE_FILE.read_text())
+        self.assertEqual([case["id"] for case in report["scenarios"]], [
+            "installation-et-handshake", "bot-connecte",
+            *(case["id"] for case in cases if case["phase"] == "before_restart"),
+        ])
 
     def test_strict_operands(self):
         for args in (["run", "--sha", "bad"], ["logs", "--run", "../bad"], ["restart"], ["status", "foreign"]):

@@ -43,4 +43,6 @@ sudo -u "$controller_account" env KANDEV_QA_CONFIG="$controller_config_file" \
 
 Le contrôleur imprime l’identifiant du run, le résultat et l’empreinte du reçu. Lire les preuves avec `receipt --run ID` et `logs --run ID`. Après toute exécution, vérifier que le conteneur TEST est arrêté et consigner le maximum mémoire observé, la cadence et le nombre d’échantillons. Conserver les preuves dans l’espace administré.
 
+Prévoir dans la durée du service une fenêtre fixe de 60 secondes pour la connexion du bot après l’installation et une seconde fenêtre identique après le redémarrage. Le contrôleur sonde immédiatement et attend deux secondes au plus entre deux essais. Le reçu indique `test_bot_not_connected` si le bot n’a pas confirmé sa connexion à l’expiration de la fenêtre.
+
 Pour l’exposition MCP, proposer les quatre opérations fermées de la [spécification](SPEC.md). Restreindre `run` au dépôt, à la tâche et à l’étape QA autorisés, au SHA relu et à un paquet de provenance établie. Filtrer les lectures de reçus et journaux sur les runs appartenant à la tâche appelante. Épingler le chemin du contrôleur et la configuration dans le service. Cette proposition requiert l’intervention du mainteneur sur Dev Tools.

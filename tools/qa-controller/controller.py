@@ -33,6 +33,9 @@ TOOL_NAMES = {"notify_user", "request_project_feedback", "read_project_feedback"
 SUITE_FILE = Path(__file__).with_name("suite") / "scenarios.json"
 MAX_HTTP = 2 * 1024 * 1024
 MAX_PACKAGE = 128 * 1024 * 1024
+HTTP_TIMEOUT = 8
+BOT_CONNECT_TIMEOUT = 60
+BOT_CONNECT_INTERVAL = 2
 
 
 class Refused(Exception):
@@ -265,8 +268,8 @@ class Kandev:
         self.port = port
         self.headers = headers
 
-    def request(self, method, route, *, body=None, headers=None, expected=200):
-        client = http.client.HTTPConnection(LOOPBACK, self.port, timeout=8)
+    def request(self, method, route, *, body=None, headers=None, expected=200, timeout=HTTP_TIMEOUT):
+        client = http.client.HTTPConnection(LOOPBACK, self.port, timeout=timeout)
         try:
             client.request(method, route, body, {**self.headers, **(headers or {})})
             resp = client.getresponse()
@@ -319,9 +322,23 @@ class Kandev:
             raise Refused("plugin_manifest_or_handshake_unverified")
 
     def connected(self):
-        status = json.loads(self.request("GET", PLUGIN_ROUTE + "/webhooks/status"))
-        if not all(status.get(key) is True for key in ("configured", "running", "connected")):
-            raise Refused("test_bot_not_connected")
+        until = time.monotonic() + BOT_CONNECT_TIMEOUT
+        while (remaining := until - time.monotonic()) > 0:
+            try:
+                status = json.loads(self.request(
+                    "GET", PLUGIN_ROUTE + "/webhooks/status", timeout=min(HTTP_TIMEOUT, remaining),
+                ))
+            except (Refused, ValueError):
+                status = None
+            remaining = until - time.monotonic()
+            if remaining <= 0:
+                break
+            if isinstance(status, dict) and all(
+                status.get(key) is True for key in ("configured", "running", "connected")
+            ):
+                return
+            time.sleep(min(BOT_CONNECT_INTERVAL, remaining))
+        raise Refused("test_bot_not_connected")
 
 
 def redact(text, terms):
