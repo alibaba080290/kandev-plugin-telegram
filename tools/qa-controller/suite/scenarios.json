@@ -1,0 +1,237 @@
+[
+  {
+    "id": "compatibilite-r1",
+    "phase": "before_restart",
+    "smoke": [
+      "R1",
+      "A01"
+    ],
+    "expect": {
+      "kandev_version": "0.109.0",
+      "sdk_handshake": true,
+      "agent_tools_discovered": true
+    },
+    "timeout_seconds": 90
+  },
+  {
+    "id": "mise-a-niveau",
+    "phase": "before_restart",
+    "smoke": [
+      "A02",
+      "R2",
+      "R3",
+      "R-V2b-5"
+    ],
+    "expect": {
+      "legacy_settings_inert": true,
+      "legacy_state_isolated": true,
+      "permissions_match_manifest": true,
+      "approval_state_observed": true
+    },
+    "timeout_seconds": 90
+  },
+  {
+    "id": "reapprobation-humaine",
+    "phase": "before_restart",
+    "smoke": [
+      "A02",
+      "R3",
+      "R-V2b-5"
+    ],
+    "expect": {},
+    "manual": "Le mainteneur examine et approuve les droits si Kandev le demande."
+  },
+  {
+    "id": "installation-et-menu",
+    "phase": "before_restart",
+    "smoke": [
+      "A03",
+      "A04"
+    ],
+    "expect": {
+      "menu_in_french": true,
+      "test_message_received_once": true,
+      "help_received": true,
+      "actions_without_url": true,
+      "test_url_restored": true
+    },
+    "timeout_seconds": 90
+  },
+  {
+    "id": "consultation-et-alertes",
+    "phase": "before_restart",
+    "smoke": [
+      "A05",
+      "A06",
+      "A07",
+      "A08",
+      "A09",
+      "A10"
+    ],
+    "expect": {
+      "interactive_alert_received": true,
+      "link_targets_verified": true,
+      "task_and_status_match_kandev": true,
+      "date_and_parent_verified": true,
+      "refresh_uses_same_chat": true,
+      "mute_suppresses_alert": true,
+      "unmute_restores_alert": true,
+      "state_and_column_alerts_batched": true,
+      "message_truncation_marker": true,
+      "link_fallback_checked": true
+    },
+    "timeout_seconds": 90
+  },
+  {
+    "id": "refus-lecture-seule",
+    "phase": "before_restart",
+    "smoke": [
+      "A11",
+      "A12",
+      "A13",
+      "B05"
+    ],
+    "expect": {
+      "new_refused": true,
+      "legacy_done_refused": true,
+      "group_silent": true,
+      "outsider_silent": true,
+      "tasks_unchanged": true,
+      "official_interactions_unchanged": true
+    },
+    "timeout_seconds": 90
+  },
+  {
+    "id": "inspection-et-interactions-humaines",
+    "phase": "before_restart",
+    "smoke": [
+      "A03",
+      "A05",
+      "A10",
+      "A12",
+      "A16",
+      "B02"
+    ],
+    "expect": {},
+    "manual": "Examen du rendu, constat d’un ancien bouton indisponible et traitement des interactions officielles."
+  },
+  {
+    "id": "notification-idempotente",
+    "phase": "before_restart",
+    "smoke": [
+      "A15"
+    ],
+    "expect": {
+      "first_delivered": true,
+      "second_duplicate": true,
+      "telegram_deliveries": 1
+    },
+    "timeout_seconds": 90
+  },
+  {
+    "id": "avis-boutons-et-texte",
+    "phase": "before_restart",
+    "smoke": [
+      "B01",
+      "B02",
+      "B03",
+      "B07"
+    ],
+    "expect": {
+      "pending_then_answered": true,
+      "offer_message_and_expiry_match": true,
+      "request_deliveries": 1,
+      "keyboard_present_in_callback": true,
+      "first_answer_kept": true,
+      "text_by_code_associated": true,
+      "direct_reply_associated": true,
+      "invalid_replies_have_no_effect": true,
+      "link_fallback_reply_associated": true
+    },
+    "timeout_seconds": 90
+  },
+  {
+    "id": "avis-expiration-et-filtrage",
+    "phase": "before_restart",
+    "smoke": [
+      "B06"
+    ],
+    "expect": {
+      "deadline_observed": true,
+      "expired_button_refused": true,
+      "expired_code_refused": true,
+      "expired_state": true,
+      "group_silent": true,
+      "outsider_silent": true
+    },
+    "timeout_seconds": 3750
+  },
+  {
+    "id": "projet-et-aide",
+    "phase": "before_restart",
+    "smoke": [
+      "C01",
+      "C02",
+      "C03",
+      "C04",
+      "C05",
+      "C06"
+    ],
+    "expect": {
+      "project_matches_kandev": true,
+      "column_order_and_timezone_verified": true,
+      "pilot_and_advice_verified": true,
+      "links_and_limits_verified": true,
+      "state_unchanged": true,
+      "no_url_reported": true,
+      "group_silent": true,
+      "outsider_silent": true,
+      "help_and_alias_received": true
+    },
+    "timeout_seconds": 90
+  },
+  {
+    "id": "reveil-kandev",
+    "phase": "before_restart",
+    "smoke": [
+      "C06"
+    ],
+    "expect": {},
+    "manual": "Le mainteneur envoie un message ou réveille la session TEST depuis Kandev."
+  },
+  {
+    "id": "prepare-persistance",
+    "phase": "before_restart",
+    "smoke": [
+      "A14",
+      "B04"
+    ],
+    "expect": {
+      "pending_alert_received": true,
+      "feedback_snapshot_saved": true
+    },
+    "timeout_seconds": 90
+  },
+  {
+    "id": "persistance-et-acquittement",
+    "phase": "after_restart",
+    "smoke": [
+      "A14",
+      "B04",
+      "B05"
+    ],
+    "expect": {
+      "observation_at_least_30_seconds": true,
+      "repeated_alerts": 0,
+      "status_received": true,
+      "feedback_readable": true,
+      "other_task_read_and_ack_not_found": true,
+      "other_workspace_read_and_ack_not_found": true,
+      "ack_deliveries": 1,
+      "duplicate_ack": true,
+      "state_acknowledged": true,
+      "tasks_and_interactions_unchanged": true
+    },
+    "timeout_seconds": 90
+  }
+]

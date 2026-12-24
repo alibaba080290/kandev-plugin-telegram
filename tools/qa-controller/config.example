@@ -1,0 +1,21 @@
+{
+  "container_name": "exemple-test",
+  "container_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "image_id": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "label_key": "qa.role",
+  "label_value": "exemple-test",
+  "network": "exemple-reseau",
+  "volumes": ["exemple-volume"],
+  "container_http_port": "PORT_CONTENEUR/tcp",
+  "memory_mib": 512,
+  "cpu_millis": 1000,
+  "expected_kandev_version": "0.109.0",
+  "sdk_commit": "cccccccccccccccccccccccccccccccccccccccc",
+  "lock_file": "CHEMIN_ABSOLU_VERROU_COMMUN",
+  "reports_dir": "CHEMIN_ABSOLU_RAPPORTS",
+  "artifact_dir": "CHEMIN_ABSOLU_ARTEFACTS",
+  "bot_token_file": "CHEMIN_ABSOLU_JETON_TEST",
+  "headers_file": "CHEMIN_ABSOLU_AUTH_TEST",
+  "redact_file": "CHEMIN_ABSOLU_VALEURS_A_EXPURGER",
+  "scenario_driver": null
+}
