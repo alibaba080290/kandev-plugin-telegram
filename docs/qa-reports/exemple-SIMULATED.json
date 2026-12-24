@@ -1,0 +1,64 @@
+{
+  "schema_version": 1,
+  "label": "SIMULATED",
+  "sha": "c8660498d3c73242b3c43ddd933c94c7005d3834",
+  "sdk_commit": "2d93502c256780e1f3d9df4348dafbd97b584188",
+  "image_id": "sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5",
+  "plugin_version": "0.4.0",
+  "log_sha256": "df0adf0fa68b6b64c34c5b31b37f3c736d135e05b472c5d5a648ba2fec50a388",
+  "snapshot_sha256": "c5a8f0f2927b916aa460b2cf108d2e46c7a4142c9a76c944e3d651d2c81bac71",
+  "reproduction": "go test -count=1 -json -run '^TestSmokeSim_' ./server/...",
+  "scenarios": [
+    {
+      "id": "TestSmokeSim_A03_MenuEtMessageDeTest",
+      "result": "passed"
+    },
+    {
+      "id": "TestSmokeSim_A04_A05_A07_A08_Boutons",
+      "result": "passed"
+    },
+    {
+      "id": "TestSmokeSim_A06_Consultation",
+      "result": "passed"
+    },
+    {
+      "id": "TestSmokeSim_A09_Rafale",
+      "result": "passed"
+    },
+    {
+      "id": "TestSmokeSim_A10_RepliEtTroncature",
+      "result": "passed"
+    },
+    {
+      "id": "TestSmokeSim_A11_A12_A13_Refus",
+      "result": "passed"
+    },
+    {
+      "id": "TestSmokeSim_A14_A15_Rejeu",
+      "result": "passed"
+    },
+    {
+      "id": "TestSmokeSim_B01_B02_B04_B05_AvisConsultatif",
+      "result": "passed"
+    },
+    {
+      "id": "TestSmokeSim_B03_B06_B07_ExpirationEtReponsesLibres",
+      "result": "passed"
+    },
+    {
+      "id": "TestSmokeSim_C02_C03_C04_C05_C06_ProjetEtAide",
+      "result": "passed"
+    },
+    {
+      "id": "TestSmokeSim_C03_ProjetTronque",
+      "result": "passed"
+    },
+    {
+      "id": "TestSmokeSim_Transport",
+      "result": "passed"
+    }
+  ],
+  "limit": "Faux Bot API et double du SDK. Réserves de recette RÉEL ouvertes.",
+  "completed_at": "2026-12-24T08:29:22Z",
+  "receipt_sha256": "592af2dc35a9e570a1f94cbbaec5636fe88a407c097de3366274822549b25c90"
+}
