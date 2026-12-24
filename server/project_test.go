@@ -101,9 +101,13 @@ func TestProjectCommand_PendingInteractions(t *testing.T) {
 
 func TestProjectCommand_PendingFeedbackExcludesExpired(t *testing.T) {
 	b, _, tg := newActionBot(t)
+	ctx := context.Background()
 	now := b.clock.Now()
-	require.NoError(t, b.saveFeedbackIndex(context.Background(), feedbackIndex{
-		{TaskID: "task-1", Code: "AVIS-TEST", State: "pending", ExpiresAt: now.Add(time.Hour)},
+	entry := feedbackEntry{ID: "avis-test", TaskID: "task-1", Code: "AVIS-TEST", State: "pending", ExpiresAt: now.Add(time.Hour)}
+	require.NoError(t, b.saveFeedbackRecord(ctx, &feedbackRecord{feedbackEntry: entry}))
+	entry.TaskID, entry.Code = "task-2", "AVIS-INDEX"
+	require.NoError(t, b.saveFeedbackIndex(ctx, feedbackIndex{
+		entry,
 		{TaskID: "task-2", Code: "AVIS-EXPIRE", State: "pending", ExpiresAt: now},
 		{TaskID: "task-2", Code: "AVIS-LU", State: "answered", ExpiresAt: now.Add(time.Hour)},
 	}))
@@ -111,8 +115,65 @@ func TestProjectCommand_PendingFeedbackExcludesExpired(t *testing.T) {
 	require.Contains(t, text, "Avis consultatifs en attente : 1")
 	require.Contains(t, text, "Fix login · AVIS-TEST · échéance")
 	require.Contains(t, text, "consultatif, aucune décision")
+	require.NotContains(t, text, "AVIS-INDEX")
 	require.NotContains(t, text, "AVIS-EXPIRE")
 	require.NotContains(t, text, "AVIS-LU")
+}
+
+type projectReadOnlyStateHost struct{ pluginsdk.Host }
+
+func (projectReadOnlyStateHost) SetState(context.Context, string, string, string, map[string]any) error {
+	panic("/projet wrote plugin state")
+}
+
+func (projectReadOnlyStateHost) DeleteState(context.Context, string, string, string) error {
+	panic("/projet deleted plugin state")
+}
+
+func TestProjectCommand_FeedbackIndexStaleAfterAnswer(t *testing.T) {
+	b, host, tg := newActionBot(t)
+	ctx := context.Background()
+	entry := feedbackEntry{ID: "avis-test", TaskID: "task-1", Code: "AVIS-PERIME", State: "pending", ExpiresAt: b.clock.Now().Add(time.Hour)}
+	require.NoError(t, b.saveFeedbackIndex(ctx, feedbackIndex{entry}))
+	entry.State = "answered"
+	require.NoError(t, b.saveFeedbackRecord(ctx, &feedbackRecord{
+		feedbackEntry: entry,
+		Answer:        &feedbackAnswer{Kind: "text", Text: "Réponse fictive"},
+	}))
+	b.store.host = projectReadOnlyStateHost{host}
+
+	text := projectReply(t, b, tg, "/projet").Text
+	require.Contains(t, text, "Avis consultatifs en attente : 0")
+	require.NotContains(t, text, "AVIS-PERIME")
+	require.NotContains(t, text, "Réponse fictive")
+}
+
+func TestProjectCommand_FeedbackRecordUnreadable(t *testing.T) {
+	b, host, tg := newActionBot(t)
+	ctx := context.Background()
+	entry := feedbackEntry{ID: "avis-illisible", TaskID: "task-1", Code: "AVIS-ILLISIBLE", State: "pending", ExpiresAt: b.clock.Now().Add(time.Hour)}
+	require.NoError(t, b.saveFeedbackIndex(ctx, feedbackIndex{entry}))
+	require.NoError(t, b.saveFeedbackRecord(ctx, &feedbackRecord{feedbackEntry: entry}))
+	host.getStateFailures = map[string]int{feedbackRecordPrefix + entry.ID: 1}
+
+	text := projectReply(t, b, tg, "/projet").Text
+	require.Contains(t, text, "Avis consultatifs en attente : non disponible")
+	require.NotContains(t, text, "AVIS-ILLISIBLE")
+}
+
+func TestProjectCommand_FeedbackRecordMissing(t *testing.T) {
+	b, _, tg := newActionBot(t)
+	ctx := context.Background()
+	deadline := b.clock.Now().Add(time.Hour)
+	available := feedbackEntry{ID: "avis-disponible", Code: "AVIS-DISPONIBLE", State: "pending", ExpiresAt: deadline}
+	missing := feedbackEntry{ID: "avis-absent", Code: "AVIS-ABSENT", State: "pending", ExpiresAt: deadline}
+	require.NoError(t, b.saveFeedbackIndex(ctx, feedbackIndex{available, missing}))
+	require.NoError(t, b.saveFeedbackRecord(ctx, &feedbackRecord{feedbackEntry: available}))
+
+	text := projectReply(t, b, tg, "/projet").Text
+	require.Contains(t, text, "Avis consultatifs en attente : non disponible")
+	require.NotContains(t, text, "AVIS-DISPONIBLE")
+	require.NotContains(t, text, "AVIS-ABSENT")
 }
 
 type projectHostWithoutInteractions struct{ pluginsdk.Host }

@@ -249,11 +249,19 @@ func (b *bot) projectFeedback(ctx context.Context, now time.Time, titles map[str
 		if entry.stateAt(now) != "pending" {
 			continue
 		}
+		// The index can lag behind an answer saved in the authoritative record.
+		rec, err := b.feedbackRecord(ctx, entry.ID)
+		if err != nil || rec == nil {
+			return []string{heading + unavailable}
+		}
+		if rec.stateAt(now) != "pending" || rec.Answer != nil {
+			continue
+		}
 		total++
 		if len(details) < projectMaxDetails {
-			deadline := taskDate(entry.ExpiresAt.Format(time.RFC3339), b.cfg.TaskTimezone)
+			deadline := taskDate(rec.ExpiresAt.Format(time.RFC3339), b.cfg.TaskTimezone)
 			details = append(details, fmt.Sprintf("- %s · %s · échéance %s",
-				b.projectTaskTitle(ctx, entry.TaskID, titles), displayValue(entry.Code), deadline))
+				b.projectTaskTitle(ctx, rec.TaskID, titles), displayValue(rec.Code), deadline))
 		}
 	}
 	return append([]string{heading + fmt.Sprint(total), "Avis consultatif, aucune décision."}, details...)

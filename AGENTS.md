@@ -4,22 +4,27 @@ Consulter la [feuille de route](ROADMAP.md) pour le périmètre du lot actif et 
 
 ## Contrôles hors ligne
 
-Utiliser le SDK et le cache de modules administrés en lecture seule. Exécuter depuis la racine du fork avec Bash. Renseigner `sha_teste` avec le SHA Git complet à vérifier. Le répertoire temporaire doit être autorisé en écriture. Si `TMPDIR` est absent ou inaccessible, choisir un emplacement inscriptible du workspace.
+Utiliser le SDK et le cache de modules administrés en lecture seule. Fournir `KANDEV_SDK_DIR` (racine du SDK épinglé) et `GOMODCACHE` (cache Go administré) dans l’environnement ou dans `.kandev-local.env`, un fichier local ignoré par Git. Exécuter depuis la racine du fork avec Bash. Renseigner `sha_teste` avec le SHA Git complet à vérifier. Si `TMPDIR` est absent ou inaccessible, définir un emplacement inscriptible du workspace.
 
 ```bash
 set -euo pipefail
 
 sha_teste='<SHA Git complet>'
-sdk=/srv/kandev-build/sdk/2d93502c256780e1f3d9df4348dafbd97b584188
+if [ -f .kandev-local.env ]; then
+    . ./.kandev-local.env
+fi
+sdk="${KANDEV_SDK_DIR:?définir KANDEV_SDK_DIR}"
+export GOMODCACHE="${GOMODCACHE:?définir GOMODCACHE}"
+git_dir=$(git rev-parse --absolute-git-dir)
 export TMPDIR="${TMPDIR:-$PWD}"
 w=$(mktemp -d "$TMPDIR/tg-p0.XXXXXX")
 trap 'rm -rf -- "$w"' EXIT
 mkdir -p "$w/plugin" "$w/tmp"
 ln -s "$sdk" "$w/kandev"
 git archive "$sha_teste" | tar -x -C "$w/plugin"
+GIT_INDEX_FILE="$w/index" git read-tree "$sha_teste"
 
 export TMPDIR="$w/tmp"
-export GOMODCACHE=/srv/kandev-build/gomod/telegram-0.1.6
 export GOPROXY=off GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOENV=off
 export GOCACHE="$w/gocache-tg"
 export npm_config_cache="$w/npm-cache"
@@ -28,6 +33,8 @@ cd "$w/plugin"
 test "$(cat .kandev-sdk-ref)" = "$(git -c safe.directory="$sdk" -C "$sdk" rev-parse HEAD)"
 go version
 node --version
+GIT_DIR="$git_dir" GIT_WORK_TREE="$w/plugin" GIT_INDEX_FILE="$w/index" make check-privacy
+make test-privacy-check
 sha256sum go.mod go.sum > "$w/mod.sha256"
 make check-tidy
 GOFLAGS=-mod=mod go mod tidy
@@ -37,6 +44,7 @@ make test-backend
 npm ci --ignore-scripts --offline
 npm run test:ui
 make test-package-verifier test-release-version
+make verify-package-host
 make build verify-package
 package_file=$(make --no-print-directory -s package-file)
 version=${package_file%.tar.gz}
@@ -61,7 +69,7 @@ Utiliser un seul poller par bot. Pour une recette, utiliser un bot distinct sur 
 
 ## Droits et validation humaine
 
-Toute modification de `manifest.yaml` doit conserver ou réduire les droits. Tout élargissement requiert un accord explicite de Florent. À partir de TG-V2a, le plugin accède aux tâches en lecture seule. Florent décide de leur passage en Done. Les questions et approbations officielles sont traitées dans Kandev. Les outils de retour projet proposés pour TG-V2b servent uniquement à recueillir, lire et accuser réception d'avis consultatifs.
+Toute modification de `manifest.yaml` doit conserver ou réduire les droits. Tout élargissement requiert un accord explicite du mainteneur. À partir de TG-V2a, le plugin accède aux tâches en lecture seule. Le mainteneur décide de leur passage en Done. Les questions et approbations officielles sont traitées dans Kandev. Les outils de retour projet proposés pour TG-V2b servent uniquement à recueillir, lire et accuser réception d'avis consultatifs.
 
 ## Idempotence de notify_user
 
@@ -73,4 +81,8 @@ Réutiliser le SDK et le code du fork. Si une nouvelle dépendance s'avère néc
 
 ## Git, sécurité et revue
 
-Conserver la branche assignée par Kandev. Pour le commit local, utiliser `git_commit` dans Dev Tools avec le SHA attendu et les seuls fichiers autorisés. Exécuter séquentiellement Gitleaks fichiers, Gitleaks historique et Semgrep via Dev Tools. Consigner les codes de sortie et les preuves sur le SHA contrôlé dans le plan Kandev, puis transmettre à la revue indépendante. Le workflow de développement s'arrête aux opérations Git locales. La publication, la fusion et le déploiement suivent les autorisations distinctes de Florent.
+En développement, en revue et en QA, exécuter `make check-privacy` sur l’arbre du SHA contrôlé. Utiliser des rôles génériques et garder les UUID de tâches, versions installées, chemins locaux, adresses IP privées et noms de machine hors des fichiers, messages de commit, textes de PR, captures et rapports publiés. Le fichier facultatif `PRIVACY_EXTRA_TERMS_FILE` contient un terme local par ligne et reste hors du dépôt. Pour inventorier les détections dans l’historique accessible depuis HEAD, utiliser `sh scripts/privacy-check.sh --history` et consigner les catégories et les nombres.
+
+Vérifier le message de commit et, à l’étape de préparation de la publication, le fichier contenant le titre et le corps de la PR avec `sh scripts/privacy-check.sh --text FICHIER`. Effectuer ce contrôle avant `github_publish`, en plus des scans de sécurité.
+
+Conserver la branche assignée par Kandev. Pour le commit local, utiliser `git_commit` dans Dev Tools avec le SHA attendu et les seuls fichiers autorisés. Exécuter séquentiellement Gitleaks fichiers, Gitleaks historique et Semgrep via Dev Tools. Consigner les codes de sortie et les preuves sur le SHA contrôlé dans le plan Kandev, puis transmettre à la revue indépendante. Le workflow de développement s'arrête aux opérations Git locales. La publication, la fusion et le déploiement suivent les autorisations distinctes du mainteneur.

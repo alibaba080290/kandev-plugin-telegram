@@ -1,6 +1,6 @@
 # Plugin Telegram pour Kandev
 
-Consultez les tâches Kandev depuis un chat Telegram privé. Le bot envoie aussi des alertes aux utilisateurs autorisés et permet de gérer leur mise en sourdine. La création, le passage en Done par Florent et les réponses aux demandes officielles se font dans Kandev.
+Consultez les tâches Kandev depuis un chat Telegram privé. Le bot envoie aussi des alertes aux utilisateurs autorisés et permet de gérer leur mise en sourdine. La création, le passage en Done par le mainteneur et les réponses aux demandes officielles se font dans Kandev.
 
 ## Construire, installer et démarrer
 
@@ -14,7 +14,7 @@ Sur un environnement de compilation autorisé, `make verify-package-host` constr
 4. Si Kandev demande d’approuver les capacités du plugin, vérifiez l’autorisation en lecture pour les tâches et les interactions.
 5. Dans le chat privé du bot, envoyez `/start`. Dans les réglages, vérifiez l’état **Connecté**, puis choisissez **Envoyer un message de test**.
 
-Utilisez un seul poller par bot. Pour la recette, Florent prépare une instance Kandev et un bot de test distincts de la production. Vérifiez la compatibilité avec la version de Kandev installée sur cet environnement avant tout déploiement. [Recette de test](docs/SMOKE.md)
+Utilisez un seul poller par bot. Pour la recette, le mainteneur prépare une instance Kandev et un bot de test distincts de la production. Vérifiez la compatibilité avec la version de Kandev installée sur cet environnement avant tout déploiement. [Recette de test](docs/SMOKE.md)
 
 À la mise à niveau, les paramètres historiques `triage_agent_profile` et `start_agent` peuvent rester enregistrés. Le plugin les ignore. Kandev peut demander une nouvelle approbation des droits à l’installation du manifeste réduit.
 

@@ -1,5 +1,5 @@
 .PHONY: build run test test-backend test-ui test-package-verifier \
-	test-release-version audit-recipes check-tidy check-format fmt vet \
+	test-release-version test-privacy-check check-privacy audit-recipes check-tidy check-format fmt vet \
 	package package-host package-file verify-package verify-package-host clean
 
 # When you rename the plugin, update BIN and VERSION to match manifest.yaml's
@@ -33,7 +33,7 @@ build:
 run: build
 	./$(BIN)
 
-test: test-backend test-ui test-package-verifier test-release-version
+test: test-backend test-ui test-package-verifier test-release-version test-privacy-check
 
 test-backend:
 	go test ./server/...
@@ -46,6 +46,12 @@ test-package-verifier:
 
 test-release-version:
 	sh scripts/test-verify-release-version.sh
+
+check-privacy:
+	sh scripts/privacy-check.sh
+
+test-privacy-check:
+	sh scripts/test-privacy-check.sh
 
 ## Kept under this name because the release workflow calls it.
 audit-recipes:
