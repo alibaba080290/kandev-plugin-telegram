@@ -41,7 +41,10 @@ Tous les lots utilisent les [contrôles hors ligne](AGENTS.md#contrôles-hors-li
 ### TG-QA · Automatisation de la recette
 
 - **Objectif** — Créer un banc simulé et un contrôleur administré sur une instance Kandev de test existante. Identifier chaque rapport comme SIMULÉ ou RÉEL selon l’environnement effectivement utilisé.
-- **Dépendances** — TG-V2c validé. La configuration propre à l’hôte et les accès administrateur restent hors du dépôt public.
+- **Dépendances** — TG-V2c intégré, SDK épinglé, instance TEST existante et bot dédié. Le mainteneur installe et admet le [contrôleur](tools/qa-controller/INSTALL.md) et confirme l’adaptateur d’intégration de Kandev 0.109.0.
+- **Critères d’acceptation** — Couvrir les scénarios automatisables de la [matrice](docs/QA-MATRICE.md), vérifier le contrôleur avec Docker factice et produire les rapports Markdown et JSON sur le SHA testé.
+- **État** — Développement et revue du banc SIMULÉ et du dossier du contrôleur. Les réserves réelles demeurent ouvertes avant déploiement.
+- **Réserves liées** — [REC-V2a et REC-V2b, ainsi que R1](#p1), suivent TG-V2A-QA-R01, TG-V2B-QA-R01 et la compatibilité Kandev avec le SDK. [TG-V2C-QA-R01](docs/SMOKE.md#supervision-et-réveil-tg-v2c) couvre le point projet, l’aide et le réveil.
 
 ### TG-REPRISE · Reprise après un avis consultatif
 

@@ -1,0 +1,33 @@
+#!/usr/bin/env python3
+"""Double Docker local. Aucun accès au daemon Docker."""
+import json
+import os
+from pathlib import Path
+import sys
+
+args = sys.argv[1:]
+trace = Path(os.environ["FAKE_DOCKER_TRACE"])
+with trace.open("a") as out:
+    print(json.dumps(args), file=out)
+state_path = Path(os.environ["FAKE_DOCKER_RECORD"])
+state = json.loads(state_path.read_text())
+assert args[0] == "container" and args[-1] == state["Id"]
+
+op = args[1]
+if op == "inspect":
+    print(json.dumps([state]))
+elif op == "update":
+    assert args[2::2] == ["--memory", "--memory-swap", "--cpus", state["Id"]]
+    state["HostConfig"].update({
+        "Memory": int(args[3]), "MemorySwap": int(args[5]), "NanoCpus": round(float(args[7]) * 10**9),
+    })
+    state_path.write_text(json.dumps(state))
+elif op in ("start", "restart", "stop"):
+    state["State"]["Running"] = op != "stop"
+    state_path.write_text(json.dumps(state))
+elif op == "stats":
+    print("10MiB / 64MiB")
+elif op == "logs":
+    print("Valeur fixture-secret", file=sys.stderr)
+else:
+    raise SystemExit(2)

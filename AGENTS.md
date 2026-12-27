@@ -43,7 +43,7 @@ make check-format vet
 make test-backend
 npm ci --ignore-scripts --offline
 npm run test:ui
-make test-package-verifier test-release-version
+make test-package-verifier test-release-version test-qa-controller test-qa-report
 make verify-package-host
 make build verify-package
 package_file=$(make --no-print-directory -s package-file)
@@ -66,6 +66,25 @@ Garder le bac à sable actif et conserver la configuration globale. Éviter `go 
 ## Bot Telegram et données de test
 
 Utiliser un seul poller par bot. Pour une recette, utiliser un bot distinct sur un Kandev de test selon le [scénario SMOKE](docs/SMOKE.md). Réserver le bot et le jeton de production à l'exploitation. Utiliser des exemples factices et garder secrets, jetons et identifiants réels de chats ou d'utilisateurs hors des journaux, tests, documents et captures.
+
+## Recette Telegram TG-QA
+
+En Développement, en Test & Review et en QA, contrôler les scénarios `TestSmokeSim_*` dans le reçu Go Backend de l’étape sur le SHA exact. Comparer les identités de tests avec la référence du lot. Les tests utilisent un faux Bot API avec boucle locale. Exécuter également `make test-qa-report` et `make test-qa-controller` hors ligne. Le second contrôle utilise Python 3 et un faux Docker.
+
+En QA, demander le run du [contrôleur administré](tools/qa-controller/INSTALL.md) sur le SHA relu lorsque le mainteneur a installé le service, admis le paquet et préparé TEST. La [matrice SMOKE](docs/QA-MATRICE.md) indique les contrôles RÉEL et les étapes humaines. Une réserve de recette réelle exige les preuves RÉEL correspondantes sur ce SHA. Consigner les scénarios indisponibles, manuels ou en échec.
+
+Dans les rapports de revue, de QA et de synthèse, citer le SHA testé, le label `SIMULATED` ou `REAL`, l’empreinte `receipt_sha256` et les écarts. Pour un rapport SIMULÉ, citer aussi `result` et `backend.state` à côté de l’empreinte. Conserver les preuves d’environnement et les journaux expurgés en interne.
+
+Pour produire les deux formats SIMULÉ depuis la réponse JSON du Go Backend, configurer le SDK et les caches hors ligne. Choisir un chemin inscriptible pour le binaire temporaire (`generateur`) et un préfixe de sortie (`rapport`) libre.
+
+```sh
+go build -o "$generateur" ./tools/qa-report
+"$generateur" -sha "$sha_teste" -plugin-version "$version_plugin" -output "$rapport" < "$recu_go"
+```
+
+Le générateur renvoie 0 lorsque les deux rapports sont écrits avec `result=passed`. Il renvoie 1 lorsque les deux rapports sont écrits avec `result=failed` ou `result=incomplete`. Citer ce résultat avec la mention **NON CONFORME**. Le code 2 signale un reçu inutilisable, des arguments invalides ou une erreur d’écriture. Choisir un nouveau préfixe pour chaque génération afin de préserver les rapports précédents.
+
+Un exemple versionné peut citer le commit qui porte le banc, avant l’ajout du rapport lui-même. Vérifier également l’exécution sur le commit final du lot.
 
 ## Droits et validation humaine
 
