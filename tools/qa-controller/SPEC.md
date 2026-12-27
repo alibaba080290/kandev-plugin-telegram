@@ -26,6 +26,8 @@ Après engagement du démarrage, une interruption donne un reçu `interrupted` e
 
 Après l’installation puis après le redémarrage, attendre que le statut du bot confirme `configured`, `running` et `connected`. Chaque phase commence par un sondage immédiat et dispose d’une échéance fixe de 60 secondes. Après un statut incomplet, une réponse JSON invalide ou une erreur HTTP, attendre deux secondes au plus avant de sonder de nouveau. Le sommeil et le délai d’inactivité HTTP sont limités au temps restant. Le contrôleur exige un statut valide avant l’échéance et rapporte `test_bot_not_connected` à son expiration.
 
+Le reçu porte le résultat `failed` avec `suite_invalid` si la suite contient une phase inconnue ou une identité dupliquée, et avec `suite_incomplete` si les deux phases s’achèvent sans rendre exactement les résultats attendus.
+
 ## Preuves et décisions humaines
 
 Le reçu JSON versionné inclut le SHA demandé, le SHA de base, l’image, la version Kandev établie sur TEST, le SDK, la version du plugin, l’empreinte du paquet, le label, les scénarios, les empreintes des preuves, le journal expurgé haché, les horodatages et l’empreinte mémoire échantillonnée. Le SHA-256 du JSON canonique sans les horodatages d’enveloppe ni le champ `receipt_sha256` est enregistré dans ce champ. Le Markdown reprend les mêmes résultats. L’empreinte établit l’intégrité du contenu. L’authenticité repose sur le canal de publication administré. Un canal externe peut ajouter à l’enveloppe une authentification HMAC avec une clé détenue côté hôte.

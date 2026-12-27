@@ -104,6 +104,15 @@ class ControllerTest(unittest.TestCase):
         self.assertEqual(request.call_count, 30)
         self.assertEqual(sleeps, [2] * 30)
 
+    def test_connected_caps_http_timeout_at_remaining_time(self):
+        api = controller.Kandev(8090, {})
+        with patch.object(controller.time, "monotonic", side_effect=[100, 159.5, 159.75]), \
+                patch.object(api, "request", return_value=BOT_CONNECTED) as request:
+            api.connected()
+        request.assert_called_once()
+        self.assertGreater(request.call_args.kwargs["timeout"], 0)
+        self.assertLessEqual(request.call_args.kwargs["timeout"], 0.5)
+
     def test_refuses_wrong_name_label_image_and_mount(self):
         for changed in ("name", "label", "image", "mount"):
             with self.subTest(changed=changed):
@@ -174,7 +183,8 @@ class ControllerTest(unittest.TestCase):
         headers.write_text("{}")
         headers.chmod(0o600)
         self.config["headers_file"] = headers
-        with patch.object(controller, "Kandev") as api, patch.object(controller, "check_phase") as phases:
+        with patch.object(controller, "Kandev") as api, \
+                patch.object(controller, "check_phase", wraps=controller.check_phase) as phases:
             api.return_value.request.return_value = b"{}"
             run = controller.run(self.config, self.artifact, self.package, [TOKEN], label="SIMULATED")
         report = json.loads((self.config["reports_dir"] / run / "report.json").read_text())
@@ -300,6 +310,48 @@ class ControllerTest(unittest.TestCase):
         with patch.object(controller.Kandev, "request", side_effect=request or self.request_for_interrupt_run):
             run = controller.run(self.config, self.artifact, self.package, sensitive, label="SIMULATED")
         return self.config["reports_dir"] / run
+
+    def assert_failed_receipt(self, directory, reason):
+        report = json.loads((directory / "report.json").read_text())
+        self.assertEqual(report["result"], "failed")
+        self.assertIn(reason, report["errors"])
+        self.assertIn(["container", "stop", "--time", "10", CID], self.commands())
+        self.assertFalse(json.loads(self.docker_record.read_text())["State"]["Running"])
+
+    def run_with_cases(self, cases):
+        suite = self.root / "scenarios.json"
+        suite.write_text(json.dumps(cases))
+        with patch.object(controller, "SUITE_FILE", suite):
+            return self.run_interrupt_fixture()
+
+    def test_suite_rejects_unknown_phase(self):
+        directory = self.run_with_cases([{"id": "sample", "phase": "unknown", "expect": {}}])
+        self.assert_failed_receipt(directory, "suite_invalid")
+        self.assertNotIn(["container", "restart", "--time", "10", CID], self.commands())
+
+    def test_suite_rejects_duplicate_identity(self):
+        directory = self.run_with_cases([
+            {"id": "sample", "phase": "before_restart", "expect": {}},
+            {"id": "sample", "phase": "after_restart", "expect": {}},
+        ])
+        self.assert_failed_receipt(directory, "suite_invalid")
+        self.assertNotIn(["container", "restart", "--time", "10", CID], self.commands())
+
+    def test_suite_rejects_missing_result_after_both_phases(self):
+        with patch.object(controller, "check_phase"):
+            directory = self.run_with_cases([{"id": "sample", "phase": "after_restart", "expect": {}}])
+        self.assert_failed_receipt(directory, "suite_incomplete")
+        self.assertIn(["container", "restart", "--time", "10", CID], self.commands())
+
+    def test_nested_http_response_publishes_failed_receipt(self):
+        def request(method, route, **kwargs):
+            if (method, route) == ("POST", "/api/plugins/install"):
+                return b"[" * 20000 + b"0" + b"]" * 20000
+            return self.request_for_interrupt_run(method, route, **kwargs)
+
+        directory = self.run_interrupt_fixture(request=request)
+        self.assert_failed_receipt(directory, "integration_response_unverified")
+        self.assertNotIn("Traceback", (directory / "run.log").read_text())
 
     def test_interrupt_stops_scenario_driver_and_skips_restart(self):
         driver = self.root / "fixture-driver"

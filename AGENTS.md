@@ -73,11 +73,16 @@ En Développement, en Test & Review et en QA, contrôler les scénarios `TestSmo
 
 En QA, demander le run du [contrôleur administré](tools/qa-controller/INSTALL.md) sur le SHA relu lorsque le mainteneur a installé le service, admis le paquet et préparé TEST. La [matrice SMOKE](docs/QA-MATRICE.md) indique les contrôles RÉEL et les étapes humaines. Une réserve de recette réelle exige les preuves RÉEL correspondantes sur ce SHA. Consigner les scénarios indisponibles, manuels ou en échec.
 
-Dans les rapports de revue, de QA et de synthèse, citer le SHA testé, le label `SIMULATED` ou `REAL`, l’empreinte `receipt_sha256` et les écarts. Conserver les preuves d’environnement et les journaux expurgés en interne. Pour produire les deux formats SIMULÉ à partir de la réponse JSON du Go Backend, avec le SDK et les caches hors ligne configurés, utiliser la commande suivante.
+Dans les rapports de revue, de QA et de synthèse, citer le SHA testé, le label `SIMULATED` ou `REAL`, l’empreinte `receipt_sha256` et les écarts. Pour un rapport SIMULÉ, citer aussi `result` et `backend.state` à côté de l’empreinte. Conserver les preuves d’environnement et les journaux expurgés en interne.
+
+Pour produire les deux formats SIMULÉ depuis la réponse JSON du Go Backend, configurer le SDK et les caches hors ligne. Choisir un chemin inscriptible pour le binaire temporaire (`generateur`) et un préfixe de sortie (`rapport`) libre.
 
 ```sh
-go run ./tools/qa-report -sha "$sha_teste" -plugin-version "$version_plugin" -output "$rapport" < "$recu_go"
+go build -o "$generateur" ./tools/qa-report
+"$generateur" -sha "$sha_teste" -plugin-version "$version_plugin" -output "$rapport" < "$recu_go"
 ```
+
+Le générateur renvoie 0 lorsque les deux rapports sont écrits avec `result=passed`. Il renvoie 1 lorsque les deux rapports sont écrits avec `result=failed` ou `result=incomplete`. Citer ce résultat avec la mention **NON CONFORME**. Le code 2 signale un reçu inutilisable, des arguments invalides ou une erreur d’écriture. Choisir un nouveau préfixe pour chaque génération afin de préserver les rapports précédents.
 
 Un exemple versionné peut citer le commit qui porte le banc, avant l’ajout du rapport lui-même. Vérifier également l’exécution sur le commit final du lot.
 

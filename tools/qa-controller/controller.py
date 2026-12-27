@@ -383,6 +383,18 @@ def add_result(report, case, result, proof):
 
 
 def execute_suite(cfg, target, artifact, package, report):
+    cases = json.loads(SUITE_FILE.read_text())
+    if not isinstance(cases, list) or not cases:
+        raise Refused("suite_invalid")
+    expected_ids = {"installation-et-handshake", "bot-connecte", "redemarrage-et-handshake"}
+    for case in cases:
+        if not isinstance(case, dict) or case.get("phase") not in ("before_restart", "after_restart"):
+            raise Refused("suite_invalid")
+        case_id = case.get("id")
+        if not isinstance(case_id, str) or not case_id or case_id in expected_ids:
+            raise Refused("suite_invalid")
+        expected_ids.add(case_id)
+
     headers = json.loads(private_file(cfg["headers_file"]))
     if not isinstance(headers, dict) or set(headers) - {"Authorization", "Cookie", "Origin"}:
         raise Refused("invalid_test_authentication")
@@ -392,7 +404,6 @@ def execute_suite(cfg, target, artifact, package, report):
     add_result(report, "installation-et-handshake", "passed", {"package_sha256": artifact["package_sha256"]})
     api.connected()
     add_result(report, "bot-connecte", "passed", True)
-    cases = json.loads(SUITE_FILE.read_text())
     check_phase(cfg, target, report, cases, "before_restart")
 
     target.restart()
@@ -401,6 +412,9 @@ def execute_suite(cfg, target, artifact, package, report):
     api.connected()
     add_result(report, "redemarrage-et-handshake", "passed", True)
     check_phase(cfg, target, report, cases, "after_restart")
+    rendered_ids = [case["id"] for case in report["scenarios"]]
+    if len(rendered_ids) != len(expected_ids) or set(rendered_ids) != expected_ids:
+        raise Refused("suite_incomplete")
 
 
 def check_phase(cfg, target, report, cases, phase):
@@ -470,13 +484,13 @@ def run(cfg, artifact, package_path, redact_terms, *, label="REAL"):
                 _SIGNALLED = True
             except Refused as failure:
                 report["errors"].append(str(failure))
-            except (OSError, KeyError, TypeError, ValueError, AttributeError):
+            except (OSError, KeyError, TypeError, ValueError, AttributeError, RecursionError):
                 report["errors"].append("integration_response_unverified")
             finally:
                 _CLEANUP = True
                 try:
                     target.stop()
-                except (Refused, OSError, KeyError, TypeError, ValueError, AttributeError):
+                except (Refused, OSError, KeyError, TypeError, ValueError, AttributeError, RecursionError):
                     report["errors"].append("stop_unverified")
 
             report["memory"] = {
@@ -586,6 +600,6 @@ if __name__ == "__main__":
     except (Refused, Interrupted) as reason:
         print(json.dumps({"status": "blocked", "reason": str(reason)}), file=sys.stderr)
         sys.exit(2)
-    except (OSError, KeyError, TypeError, ValueError, AttributeError):
+    except (OSError, KeyError, TypeError, ValueError, AttributeError, RecursionError):
         print(json.dumps({"status": "blocked", "reason": "configuration_or_evidence_unavailable"}), file=sys.stderr)
         sys.exit(2)
