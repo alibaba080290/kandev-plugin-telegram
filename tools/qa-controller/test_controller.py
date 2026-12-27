@@ -1,5 +1,7 @@
 import copy
+from contextlib import ExitStack, redirect_stdout
 import fcntl
+import io
 import json
 import os
 from pathlib import Path
@@ -452,6 +454,190 @@ class ControllerTest(unittest.TestCase):
         self.assertEqual(report["receipt_sha256"], controller.receipt_hash(report))
         self.assertIn("Résultat `interrupted`", (directory / "report.md").read_text())
         self.assertEqual(list(self.config["reports_dir"].iterdir()), [directory])
+
+    def run_publication_cli(self, stage, signum=signal.SIGTERM, *, keep_mask=False):
+        headers = self.root / "headers"
+        token = self.root / "token"
+        redact = self.root / "redact"
+        for path, data in ((headers, "{}"), (token, "123:" + "x" * 36), (redact, TOKEN)):
+            path.write_text(data)
+            path.chmod(0o600)
+        driver = self.root / "driver"
+        self.config.update(headers_file=headers, bot_token_file=token, redact_file=redact,
+                           scenario_driver=driver)
+        observations = {"kandev_version": "0.109.0"}
+        suite = self.root / "scenarios.json"
+        suite.write_text(json.dumps([{"id": "compatibilite-r1", "phase": "before_restart",
+                                     "expect": observations}]))
+
+        real_cmd = controller.command
+        real_stop = controller.Target.stop
+        real_logs = controller.Target.logs
+        real_write = Path.write_text
+        real_rename = Path.rename
+        real_replace = os.replace
+        real_token_hex = controller.secrets.token_hex
+        real_pending = signal.sigpending
+        real_wait = signal.sigtimedwait
+        arrivals = []
+        stopped = False
+
+        def inject(at, sig=signum):
+            if at in stages:
+                arrivals.append(at)
+                signal.raise_signal(sig)
+
+        stages = {
+            "stop_and_rename": ("stop", "before_rename"),
+            "rewrite": ("before_rename", "replace_json", "replace_markdown"),
+        }.get(stage, (stage,) if stage else ())
+
+        def token_hex(size):
+            if stopped:
+                inject("allocate_run_id")
+            return real_token_hex(size)
+
+        def command(args, error, **kwargs):
+            if args == [str(driver)]:
+                return json.dumps({"evidence_sha256": "1" * 64, "observations": observations}).encode()
+            return real_cmd(args, error, **kwargs)
+
+        def stop(target):
+            nonlocal stopped
+            inject("stop", signal.SIGHUP)
+            real_stop(target)
+            stopped = True
+
+        def logs(target):
+            inject("logs")
+            return real_logs(target)
+
+        def write(path, data, *args, **kwargs):
+            if path.name == "run.log":
+                inject("run_log")
+            result = real_write(path, data, *args, **kwargs)
+            if path.name == "report.json":
+                inject("between_reports")
+            if path.name == "report.md":
+                inject("after_reports")
+            return result
+
+        def rename(path, destination):
+            inject("before_rename")
+            renamed = real_rename(path, destination)
+            inject("after_rename")
+            return renamed
+
+        def replace(path, destination):
+            real_replace(path, destination)
+            inject("replace_json" if destination.name == "report.json" else "replace_markdown")
+
+        def pending():
+            snapshot = real_pending()
+            inject("after_commit")
+            return snapshot
+
+        def wait(sigs, timeout):
+            pending_signal = real_wait(sigs, timeout)
+            if pending_signal is None:
+                inject("after_drain")
+            return pending_signal
+
+        output = io.StringIO()
+        with ExitStack() as stack:
+            mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGUSR1})
+            stack.callback(signal.pthread_sigmask, signal.SIG_SETMASK, mask)
+            for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+                previous = signal.signal(sig, controller.interrupted)
+                stack.callback(signal.signal, sig, previous)
+            stack.callback(os.umask, os.umask(0o077))
+            stack.enter_context(patch.dict(os.environ, KANDEV_QA_CONFIG=str(self.root / "config")))
+            stack.enter_context(patch.object(controller, "load_config", return_value=self.config))
+            stack.enter_context(patch.object(controller, "read_attestation", return_value=(self.artifact, self.package)))
+            stack.enter_context(patch.object(controller, "SUITE_FILE", suite))
+            stack.enter_context(patch.object(controller.Kandev, "request", side_effect=self.request_for_interrupt_run))
+            stack.enter_context(patch.object(controller, "command", side_effect=command))
+            stack.enter_context(patch.object(controller.Target, "stop", stop))
+            stack.enter_context(patch.object(controller.Target, "logs", logs))
+            stack.enter_context(patch.object(Path, "write_text", write))
+            stack.enter_context(patch.object(Path, "rename", rename))
+            stack.enter_context(patch.object(os, "replace", replace))
+            stack.enter_context(patch.object(controller.secrets, "token_hex", token_hex))
+            stack.enter_context(patch.object(signal, "sigpending", pending))
+            stack.enter_context(patch.object(signal, "sigtimedwait", wait))
+            stack.enter_context(redirect_stdout(output))
+            rc = controller.main(["run", "--sha", SHA], **({"keep_mask": True} if keep_mask else {}))
+            expected_mask = mask | {signal.SIGUSR1}
+            if keep_mask:
+                self.assertEqual(real_pending(), {signum})
+                self.assertIsNotNone(real_wait({signum}, 0))
+                expected_mask |= {signal.SIGTERM, signal.SIGINT, signal.SIGHUP}
+            self.assertEqual(signal.pthread_sigmask(signal.SIG_BLOCK, []), expected_mask)
+            self.assertEqual(real_pending(), set())
+
+        cli = json.loads(output.getvalue())
+        directory = self.config["reports_dir"] / cli["run"]
+        report = json.loads((directory / "report.json").read_text())
+        expected = "passed" if stage in (None, "after_commit", "after_drain") else "interrupted"
+        self.assertEqual((rc, cli["result"], report["result"]),
+                         (0 if expected == "passed" else 1, expected, expected))
+        self.assertEqual(report["errors"], ["interrupted"] if expected == "interrupted" else [])
+        self.assertEqual(cli["receipt_sha256"], report["receipt_sha256"])
+        self.assertEqual(report["receipt_sha256"], controller.receipt_hash(report))
+        markdown = (directory / "report.md").read_text()
+        self.assertIn(f"Résultat `{expected}`", markdown)
+        self.assertIn(report["receipt_sha256"], markdown)
+        self.assertEqual(markdown.count("Écarts `interrupted`"), int(expected == "interrupted"))
+        self.assertIn(["container", "stop", "--time", "10", CID], self.commands())
+        self.assertFalse(json.loads(self.docker_record.read_text())["State"]["Running"])
+        self.assertEqual(list(self.config["reports_dir"].iterdir()), [directory])
+        self.assertEqual({path.name for path in directory.iterdir()}, {"run.log", "report.json", "report.md"})
+        self.assertEqual(arrivals, list(stages))
+
+    def test_signal_while_writing_run_log(self):
+        self.run_publication_cli("run_log")
+
+    def test_signal_between_reports(self):
+        self.run_publication_cli("between_reports")
+
+    def test_signal_before_rename(self):
+        self.run_publication_cli("before_rename")
+
+    def test_signal_after_rename_before_commit(self):
+        self.run_publication_cli("after_rename")
+
+    def test_sigint_before_rename(self):
+        self.run_publication_cli("before_rename", signal.SIGINT)
+
+    def test_sighup_before_rename(self):
+        self.run_publication_cli("before_rename", signal.SIGHUP)
+
+    def test_publication_without_signal(self):
+        self.run_publication_cli(None)
+
+    def test_signal_during_stop_and_before_rename(self):
+        self.run_publication_cli("stop_and_rename")
+
+    def test_signal_during_log_collection(self):
+        self.run_publication_cli("logs")
+
+    def test_signal_during_run_id_allocation(self):
+        self.run_publication_cli("allocate_run_id")
+
+    def test_signal_after_both_reports_before_rename(self):
+        self.run_publication_cli("after_reports")
+
+    def test_signal_after_commit_keeps_result(self):
+        self.run_publication_cli("after_commit")
+
+    def test_signal_after_drain_keeps_result(self):
+        self.run_publication_cli("after_drain")
+
+    def test_signals_during_replacement_keep_interrupted_result(self):
+        self.run_publication_cli("rewrite")
+
+    def test_process_cli_keeps_late_signal_blocked(self):
+        self.run_publication_cli("after_commit", keep_mask=True)
 
     def test_interrupt_before_start_releases_lock_without_receipt(self):
         with patch.object(controller.Target, "limit", side_effect=self.signal_run):

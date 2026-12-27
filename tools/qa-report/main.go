@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -21,12 +22,19 @@ import (
 
 const reproduction = "go test -count=1 -json -run '^TestSmokeSim_' ./server/..."
 const maxReceiptSize = 4 << 20
+const maxReceiptDepth = 32
 
 var (
 	gitSHA   = regexp.MustCompile(`^[a-f0-9]{40}$`)
 	digest   = regexp.MustCompile(`^[a-f0-9]{64}$`)
 	version  = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+([+-][A-Za-z0-9.-]+)?$`)
 	testName = regexp.MustCompile(`^TestSmokeSim_[A-Za-z0-9_/.-]+$`)
+	// Field names observed in the managed Go Backend receipt. Schema changes require
+	// explicit admission before the generator can use the new receipt format.
+	receiptFields = []string{"status", "state", "commit", "sdk_commit", "image_id",
+		"log_sha256", "snapshot_sha256", "exit_code", "updated_at", "tests",
+		"task_id", "step_id", "repository_id"}
+	receiptTestFields = []string{"pass", "fail", "skip"}
 )
 
 type backendReceipt struct {
@@ -39,7 +47,11 @@ type backendReceipt struct {
 	Snapshot string `json:"snapshot_sha256"`
 	ExitCode *int   `json:"exit_code"`
 	Updated  int64  `json:"updated_at"`
-	Tests    struct {
+	// Administrative IDs are type-checked and omitted from the rendered report.
+	TaskID       string `json:"task_id"`
+	StepID       string `json:"step_id"`
+	RepositoryID string `json:"repository_id"`
+	Tests        struct {
 		Pass []string `json:"pass"`
 		Fail []string `json:"fail"`
 		Skip []string `json:"skip"`
@@ -94,7 +106,7 @@ func generateReport(input io.Reader, commit, pluginVersion string) ([]byte, []by
 		return nil, nil, "", err
 	}
 	var receipt backendReceipt
-	if len(doc) > maxReceiptSize || !utf8.Valid(doc) || json.Unmarshal(doc, &receipt) != nil {
+	if len(doc) > maxReceiptSize || !strictReceiptJSON(doc) || json.Unmarshal(doc, &receipt) != nil {
 		return nil, nil, "", errors.New("invalid Go Backend receipt JSON")
 	}
 	if !gitSHA.MatchString(commit) || receipt.Commit != commit || !version.MatchString(pluginVersion) ||
@@ -103,7 +115,7 @@ func generateReport(input io.Reader, commit, pluginVersion string) ([]byte, []by
 		!digest.MatchString(receipt.Log) || !digest.MatchString(receipt.Snapshot) {
 		return nil, nil, "", errors.New("receipt identity or proof digest is invalid")
 	}
-	if receipt.Status != "ok" || receipt.ExitCode == nil ||
+	if receipt.Status != "ok" || receipt.ExitCode == nil || *receipt.ExitCode < 0 || *receipt.ExitCode > 255 ||
 		(receipt.State != "passed" && receipt.State != "failed") {
 		return nil, nil, "", errors.New("a finalized Go Backend test receipt is required")
 	}
@@ -174,6 +186,120 @@ func generateReport(input io.Reader, commit, pluginVersion string) ([]byte, []by
 		return nil, nil, "", err
 	}
 	return markdown(r), append(data, '\n'), r.Result, nil
+}
+
+// Whitespace and field order are immaterial. The report gets its own canonical hash.
+func strictReceiptJSON(doc []byte) bool {
+	if !utf8.Valid(doc) || !validUnicodeEscapes(doc) {
+		return false
+	}
+	decoder := json.NewDecoder(bytes.NewReader(doc))
+	decoder.UseNumber()
+	first, err := decoder.Token()
+	if err != nil || first != json.Delim('{') || !strictJSONValue(decoder, first, 1, receiptFields) {
+		return false
+	}
+	_, err = decoder.Token()
+	return err == io.EOF
+}
+
+func strictJSONValue(decoder *json.Decoder, token json.Token, depth int, allowed []string) bool {
+	if depth > maxReceiptDepth {
+		return false
+	}
+	switch token {
+	case json.Delim('{'):
+		seen := map[string]string{}
+		for decoder.More() {
+			rawKey, err := decoder.Token()
+			key, ok := rawKey.(string)
+			if err != nil || !ok {
+				return false
+			}
+			folded := foldReceiptKey(key)
+			if previous, found := seen[folded]; found {
+				if previous == key {
+					return false
+				}
+				if previous != key && strings.EqualFold(previous, key) {
+					return false
+				}
+			}
+			seen[folded] = key
+			if allowed != nil && (!slices.Contains(allowed, folded) || folded != key) {
+				return false
+			}
+			var childFields []string
+			if depth == 1 && folded == "tests" {
+				childFields = receiptTestFields
+			}
+			child, err := decoder.Token()
+			if err != nil || !strictJSONValue(decoder, child, depth+1, childFields) {
+				return false
+			}
+		}
+		end, err := decoder.Token()
+		return err == nil && end == json.Delim('}')
+	case json.Delim('['):
+		for decoder.More() {
+			child, err := decoder.Token()
+			if err != nil || !strictJSONValue(decoder, child, depth+1, nil) {
+				return false
+			}
+		}
+		end, err := decoder.Token()
+		return err == nil && end == json.Delim(']')
+	default:
+		return true
+	}
+}
+
+// Index keys by the same Unicode equivalence as strings.EqualFold. ASCII
+// representatives match the schema spelling.
+func foldReceiptKey(key string) string {
+	return strings.Map(func(r rune) rune {
+		for next := unicode.SimpleFold(r); next > r; next = unicode.SimpleFold(r) {
+			r = next
+		}
+		r = unicode.SimpleFold(r)
+		if 'A' <= r && r <= 'Z' {
+			return r + ('a' - 'A')
+		}
+		return r
+	}, key)
+}
+
+// encoding/json substitutes U+FFFD for unpaired surrogates in otherwise valid
+// JSON. Reject these before decoding so they cannot silently alter a test identity.
+func validUnicodeEscapes(doc []byte) bool {
+	for i := 0; i+1 < len(doc); i++ {
+		if doc[i] != '\\' {
+			continue
+		}
+		i++
+		if doc[i] != 'u' {
+			continue
+		}
+		if i+4 >= len(doc) {
+			return false
+		}
+		unit, err := strconv.ParseUint(string(doc[i+1:i+5]), 16, 16)
+		if err != nil || (0xdc00 <= unit && unit <= 0xdfff) {
+			return false
+		}
+		i += 4
+		if 0xd800 <= unit && unit <= 0xdbff {
+			if i+6 >= len(doc) || doc[i+1] != '\\' || doc[i+2] != 'u' {
+				return false
+			}
+			low, err := strconv.ParseUint(string(doc[i+3:i+7]), 16, 16)
+			if err != nil || low < 0xdc00 || low > 0xdfff {
+				return false
+			}
+			i += 6
+		}
+	}
+	return true
 }
 
 func unsafeIdentityRune(r rune) bool {

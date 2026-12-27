@@ -36,6 +36,7 @@ MAX_PACKAGE = 128 * 1024 * 1024
 HTTP_TIMEOUT = 8
 BOT_CONNECT_TIMEOUT = 60
 BOT_CONNECT_INTERVAL = 2
+INTERRUPT_SIGNALS = {signal.SIGTERM, signal.SIGINT, signal.SIGHUP}
 
 _CLEANUP = False
 # None outside the part of a run that owns the target and publishes a receipt.
@@ -456,6 +457,12 @@ def utc_now():
 
 
 def run(cfg, artifact, package_path, redact_terms, *, label="REAL"):
+    with run_receipt(cfg, artifact, package_path, redact_terms, label=label) as outcome:
+        return outcome["run"]
+
+
+@contextmanager
+def run_receipt(cfg, artifact, package_path, redact_terms, *, label="REAL", keep_mask=False):
     global _CLEANUP, _SIGNALLED
     with locked(cfg["lock_file"]):
         target = Target(cfg)
@@ -513,32 +520,60 @@ def run(cfg, artifact, package_path, redact_terms, *, label="REAL"):
                 report["result"] = "passed"
             report["ended_at"] = utc_now()
             report["log_sha256"] = sha256(log.encode())
-            return publish(cfg["reports_dir"], report, log)
+            with publish(cfg["reports_dir"], report, log, keep_mask=keep_mask) as run_id:
+                yield {"run": run_id, "result": report["result"], "receipt_sha256": report["receipt_sha256"]}
         finally:
             _CLEANUP = False
             _SIGNALLED = None
 
 
-def publish(root, report, log):
-    run_id = secrets.token_hex(16)
-    with tempfile.TemporaryDirectory(dir=root, prefix=".pending-") as work:
-        staging = Path(work) / "run"
-        staging.mkdir(mode=0o700)
-        (staging / "run.log").write_text(log)
-        if not _SIGNALLED:
+@contextmanager
+def publish(root, report, log, *, keep_mask):
+    previous_mask = signal.pthread_sigmask(signal.SIG_BLOCK, INTERRUPT_SIGNALS)
+    committed = False
+    try:
+        run_id = secrets.token_hex(16)
+        published = root / run_id
+        with tempfile.TemporaryDirectory(dir=root, prefix=".pending-") as work:
+            staging = Path(work) / "run"
+            staging.mkdir(mode=0o700)
+            (staging / "run.log").write_text(log)
             write_reports(staging, report)
-        # A first signal while staging the reports requires updating both formats.
-        if _SIGNALLED:
-            report["result"] = "interrupted"
-            report["errors"].append("interrupted")
-            write_reports(staging, report)
-        staging.rename(root / run_id)
-    return run_id
+            staging.rename(published)
+            # The pending-signal snapshot immediately after rename commits the outcome.
+            if signal.sigpending() & INTERRUPT_SIGNALS or _SIGNALLED:
+                report["result"] = "interrupted"
+                report["errors"].append("interrupted")
+                try:
+                    write_reports(published, report, replace=True)
+                except OSError:
+                    # Withdraw the provisional receipt if it could not be finalized.
+                    published.rename(staging)
+                    raise
+        committed = True
+        yield run_id
+    finally:
+        if not keep_mask or not committed:
+            # Drain pending signals while the cleanup handler is still active.
+            try:
+                while signal.sigtimedwait(INTERRUPT_SIGNALS, 0) is not None:
+                    continue
+            finally:
+                signal.pthread_sigmask(signal.SIG_SETMASK, previous_mask)
 
 
-def write_reports(staging, report):
+def write_report_file(path, text, *, replace):
+    if replace:
+        temporary = path.with_name("." + path.name + ".tmp")
+        temporary.write_text(text)
+        os.replace(temporary, path)
+    else:
+        path.write_text(text)
+
+
+def write_reports(directory, report, *, replace=False):
     report["receipt_sha256"] = receipt_hash(report)
-    (staging / "report.json").write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
+    write_report_file(directory / "report.json", json.dumps(report, indent=2, sort_keys=True) + "\n", replace=replace)
     rows = [f"# Recette {report['label']}", "", f"- SHA testé `{report['sha']}`",
             f"- Résultat `{report['result']}`", f"- Image `{report['image_id']}`",
             f"- Version Kandev observée `{report['kandev_version']}`",
@@ -553,10 +588,10 @@ def write_reports(staging, report):
                  f"- Journal expurgé `{report['log_sha256']}`",
                  f"- Écarts `{', '.join(report['errors']) or 'aucun'}`", "",
                  f"Reproduction avec le contrôleur administré.\n\n```sh\n{report['command']}\n```"])
-    (staging / "report.md").write_text("\n".join(rows) + "\n")
+    write_report_file(directory / "report.md", "\n".join(rows) + "\n", replace=replace)
 
 
-def main(argv):
+def main(argv, *, keep_mask=False):
     os.umask(0o077)
     operation, value = arguments(argv)
     cfg = load_config(Path(os.environ["KANDEV_QA_CONFIG"]))
@@ -573,10 +608,9 @@ def main(argv):
         headers = json.loads(private_file(cfg["headers_file"]))
         sensitive.extend(headers[key] for key in ("Authorization", "Cookie", "Origin") if key in headers)
         artifact, package = read_attestation(cfg, value)
-        run_id = run(cfg, artifact, package, sensitive)
-        outcome = json.loads((root / run_id / "report.json").read_text())
-        print(json.dumps({"run": run_id, "result": outcome["result"], "receipt_sha256": outcome["receipt_sha256"]}))
-        return 0 if outcome["result"] == "passed" else 1
+        with run_receipt(cfg, artifact, package, sensitive, keep_mask=keep_mask) as outcome:
+            print(json.dumps(outcome))
+            return 0 if outcome["result"] == "passed" else 1
     else:
         file = "report.json" if operation == "receipt" else "run.log"
         sys.stdout.write((root / value / file).read_text())
@@ -593,10 +627,10 @@ def interrupted(_signum, _frame):
 
 
 if __name__ == "__main__":
-    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+    for sig in INTERRUPT_SIGNALS:
         signal.signal(sig, interrupted)
     try:
-        sys.exit(main(sys.argv[1:]))
+        sys.exit(main(sys.argv[1:], keep_mask=True))
     except (Refused, Interrupted) as reason:
         print(json.dumps({"status": "blocked", "reason": str(reason)}), file=sys.stderr)
         sys.exit(2)

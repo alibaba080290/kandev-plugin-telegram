@@ -96,7 +96,8 @@ func reportCommand(input, prefix string) (int, string, error) {
 
 func executeReport(t *testing.T, input string, wantCode int) ([]byte, []byte) {
 	t.Helper()
-	prefix := filepath.Join(t.TempDir(), "report")
+	dir := t.TempDir()
+	prefix := filepath.Join(dir, "report")
 	code, output, err := reportCommand(input, prefix)
 	if err != nil {
 		t.Fatal(err)
@@ -104,24 +105,134 @@ func executeReport(t *testing.T, input string, wantCode int) ([]byte, []byte) {
 	if code != wantCode {
 		t.Errorf("exit code = %d, want %d (output %q)", code, wantCode, output)
 	}
+	if wantCode == 2 {
+		if output != "invalid_backend_receipt\n" {
+			t.Errorf("unexpected rejection diagnostic %q", output)
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil || len(entries) != 0 {
+			t.Errorf("refused report left output files %v (read error %v)", entries, err)
+		}
+		return nil, nil
+	}
 	var rendered [][]byte
 	for _, ext := range []string{".md", ".json"} {
 		data, err := os.ReadFile(prefix + ext)
-		if wantCode == 2 {
-			if !errors.Is(err, os.ErrNotExist) {
-				t.Errorf("refused report left %s output (read error %v)", ext, err)
-			}
-			continue
-		}
 		if err != nil {
 			t.Fatal(err)
 		}
 		rendered = append(rendered, data)
 	}
-	if wantCode == 2 {
-		return nil, nil
-	}
 	return rendered[0], rendered[1]
+}
+
+func TestReportRejectsAmbiguousJSON(t *testing.T) {
+	const pass = `"pass": ["TestSmokeSim_B01", "TestSmokeSim_A01", "TestExisting"]`
+	const tests = `"tests":`
+	const state = `"state": "passed"`
+	const exit = `"exit_code": 0`
+	replace := func(old, new string) string { return strings.Replace(sampleReceipt, old, new, 1) }
+	extra := func(member string) string { return replace("{", "{"+member+",") }
+	for _, tc := range []struct{ name, input string }{
+		{"duplicate_state_failed_then_passed", replace(state, `"state": "failed", `+state)},
+		{"duplicate_state_passed_then_failed", strings.Replace(
+			receiptWithResult("failed", 1, passedScenarios, "[]", "[]"),
+			`"state": "failed"`, state+`, "state": "failed"`, 1)},
+		{"duplicate_state_escape", replace(state, `"\u0073tate": "failed", `+state)},
+		{"duplicate_exit_code", replace(exit, `"exit_code": 1, `+exit)},
+		{"duplicate_status", extra(`"status": "blocked"`)},
+		{"duplicate_commit", extra(`"commit": "different"`)},
+		{"duplicate_tests", extra(`"tests": {"fail": ["TestExisting"]}`)},
+		{"duplicate_pass", replace(pass, `"pass": [], `+pass)},
+		{"duplicate_fail", replace(`"fail": []`, `"fail": ["TestExisting"], "fail": []`)},
+		{"duplicate_skip", replace(`"skip": []`, `"skip": ["TestExisting"], "skip": []`)},
+		{"duplicate_in_unknown_object", extra(`"other": {"nested": {"state": "failed", "state": "passed"}}`)},
+		{"duplicate_in_array_object", extra(`"other": [{"state": "failed", "state": "passed"}]`)},
+		{"casefold_in_array_object", extra(`"other": [{"state": "failed", "ſtate": "passed"}]`)},
+		{"title_case_state", replace(state, `"State": "passed"`)},
+		{"uppercase_state", replace(state, `"STATE": "passed"`)},
+		{"unicode_state", replace(state, `"ſtate": "passed"`)},
+		{"unicode_status", replace(`"status":`, `"ſtatus":`)},
+		{"case_exit_code", replace(exit, `"Exit_Code": 0`)},
+		{"unicode_sdk_commit", replace(`"sdk_commit":`, `"sdK_commit":`)},
+		{"case_tests", replace(tests, `"TESTS":`)},
+		{"case_pass", replace(`"pass":`, `"PASS":`)},
+		{"case_fail", replace(`"fail":`, `"Fail":`)},
+		{"unicode_skip", replace(`"skip":`, `"ſkip":`)},
+		{"mixed_case_same_object", replace(state, `"state": "failed", "State": "passed"`)},
+		{"unknown_root", extra(`"other": "failed"`)},
+		{"unknown_tests", replace(pass, `"other": ["TestExisting"], `+pass)},
+		{"number_state", replace(state, `"state": 1`)},
+		{"string_exit_code", replace(exit, `"exit_code": "0"`)},
+		{"floating_exit_code", replace(exit, `"exit_code": 0.0`)},
+		{"array_tests", strings.Split(sampleReceipt, tests)[0] + tests + "[]}"},
+		{"object_fail", replace(`"fail": []`, `"fail": {}`)},
+		{"integer_pass_element", replace(`["TestSmokeSim_B01"`, "[1")},
+		{"null_pass_element", replace(`["TestSmokeSim_B01"`, "[null")},
+		{"null_state", replace(state, `"state": null`)},
+		{"null_status", replace(`"status": "ok"`, `"status": null`)},
+		{"null_commit", replace(`"commit": "`+sampleCommit+`"`, `"commit": null`)},
+		{"null_exit_code", replace(exit, `"exit_code": null`)},
+		{"null_tests", strings.Split(sampleReceipt, tests)[0] + tests + "null}"},
+		{"null_pass", replace(pass, `"pass": null`)},
+		{"null_fail", replace(`"fail": []`, `"fail": null`)},
+		{"null_skip", replace(`"skip": []`, `"skip": null`)},
+		{"negative_exit_code", receiptWithResult("failed", -1, passedScenarios, "[]", "[]")},
+		{"overflow_exit_code", receiptWithResult("failed", 256, passedScenarios, "[]", "[]")},
+		{"huge_exit_code", replace(exit, `"exit_code": 1e20`)},
+		{"array_root", "[" + sampleReceipt + "]"},
+		{"null_root", "null"},
+		{"trailing_object", sampleReceipt + "{}"},
+		{"trailing_garbage", sampleReceipt + " x"},
+		{"excessive_depth", extra(`"task_id":` + strings.Repeat("[", 33) + "null" + strings.Repeat("]", 33))},
+		{"truncated", sampleReceipt[:len(sampleReceipt)-1]},
+		{"bom", "\xef\xbb\xbf" + sampleReceipt},
+		{"invalid_utf8", replace("TestExisting", "Test\xff")},
+		{"unpaired_high_surrogate", replace("TestExisting", `Test\ud800`)},
+		{"unpaired_low_surrogate", replace("TestExisting", `Test\udfff`)},
+	} {
+		t.Run(tc.name, func(t *testing.T) { executeReport(t, tc.input, 2) })
+	}
+}
+
+func TestStrictJSONWalksNestedObjectsAndArrays(t *testing.T) {
+	for _, tc := range []struct {
+		name, input string
+		want        bool
+	}{
+		{"different_objects", `{"task_id": [{"key": 1}, {"key": 2}]}`, true},
+		{"nested_duplicate", `{"task_id": {"outer": {"key": 1, "key": 2}}}`, false},
+		{"array_duplicate", `{"task_id": [{"key": 1, "key": 2}]}`, false},
+		{"array_casefold", `{"task_id": [{"key": 1, "Key": 2}]}`, false},
+		{"depth_limit", `{"task_id":` + strings.Repeat("[", 33) + "null" + strings.Repeat("]", 33) + "}", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := strictReceiptJSON([]byte(tc.input)); got != tc.want {
+				t.Errorf("strictReceiptJSON = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestReportAcceptsFormattingAndObservedMetadata(t *testing.T) {
+	md, data := executeReport(t, sampleReceipt, 0)
+	input := strings.Replace(sampleReceipt, "{", `{"repository_id":"fixture","step_id":"fixture","task_id":"fixture",`, 1)
+	var content map[string]any
+	if err := json.Unmarshal([]byte(input), &content); err != nil {
+		t.Fatal(err)
+	}
+	reordered, err := json.Marshal(content)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotMD, gotData := executeReport(t, string(reordered), 0)
+	if !bytes.Equal(md, gotMD) || !bytes.Equal(data, gotData) {
+		t.Fatal("JSON formatting or administrative metadata changed the report")
+	}
+	for _, name := range []string{`Test\ud83d\ude00`, `Test\\ud800`, `Test\ufffd`} {
+		input := strings.Replace(sampleReceipt, "TestExisting", name, 1)
+		executeReport(t, input, 0)
+	}
 }
 
 func receiptWithResult(state string, exitCode int, pass, fail, skip string) string {
