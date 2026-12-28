@@ -71,11 +71,23 @@ Utiliser un seul poller par bot. Pour une recette, utiliser un bot distinct sur 
 
 En Développement, en Test & Review et en QA, contrôler les scénarios `TestSmokeSim_*` dans le reçu Go Backend de l’étape sur le SHA exact. Comparer les identités de tests avec la référence du lot. Les tests utilisent un faux Bot API avec boucle locale. Exécuter également `make test-qa-report` et `make test-qa-controller` hors ligne. Le second contrôle utilise Python 3 et un faux Docker.
 
-En QA, demander le run du [contrôleur administré](tools/qa-controller/INSTALL.md) sur le SHA relu lorsque le mainteneur a installé le service, admis le paquet et préparé TEST. La [matrice SMOKE](docs/QA-MATRICE.md) indique les contrôles RÉEL et les étapes humaines. Une réserve de recette réelle exige les preuves RÉEL correspondantes sur ce SHA. Consigner les scénarios indisponibles, manuels ou en échec.
+### Recette RÉEL avec Dev Tools 0.7
+
+Réserver les trois opérations à l’étape QA du lot TG-RECETTE. Passer `expected_head` avec le SHA Git complet du HEAD, qui doit correspondre au marqueur `QA_REVIEWED_COMMIT` de la revue. Le mainteneur prépare TEST et admet le [contrôleur administré](tools/qa-controller/INSTALL.md). Accéder à la recette exclusivement par Dev Tools. Tout accès direct au jeton, au socket Docker, à Docker, au contrôleur ou à TEST est interdit.
+
+1. Appeler `qa_recette_start` une fois. La demande asynchrone lance la construction du paquet sur le SHA exact, puis la recette de ce paquet. Chaque phase produit son propre reçu. Un seul run est admis par tâche et par SHA. Une relance sur le même SHA exige un réarmement par le mainteneur.
+2. Espacer les consultations `qa_recette_status` et suivre le run jusqu’à son état final.
+3. Lire les rapports RÉEL Markdown et JSON via `qa_recette_report` (`view=report` par défaut). Utiliser `view=logs` pour consulter les événements structurés expurgés si nécessaire. Les preuves détaillées restent dans l’espace administré.
+
+Consigner dans le plan un résumé expurgé avec le SHA testé, le label `REAL`, les résultats de chaque phase et le résultat global, les empreintes `receipt_sha256` et `package_sha256`, les valeurs de `kandev_version_verified` et `stop_verified`, la mémoire échantillonnée et les écarts. Répartir les scénarios par statut (`passed`, `failed`, `manual`, `unavailable`, `incomplete`) et signaler toute preuve manquante. Pour la mémoire, relever le maximum observé en octets, la méthode et le nombre d’échantillons disponibles.
+
+Au premier palier, le mainteneur exécute manuellement les gestes utilisateur indiqués par la [matrice SMOKE](docs/QA-MATRICE.md), et le pilote consigne leurs résultats. Un reçu partiel laisse les réserves ouvertes. Le mainteneur décide de chaque levée après examen des preuves RÉEL requises sur ce SHA.
+
+### Rapports SIMULÉ et citations des preuves
 
 Dans les rapports de revue, de QA et de synthèse, citer le SHA testé, le label `SIMULATED` ou `REAL`, l’empreinte `receipt_sha256` et les écarts. Pour un rapport SIMULÉ, citer aussi `result` et `backend.state` à côté de l’empreinte. Conserver les preuves d’environnement et les journaux expurgés en interne.
 
-Pour produire les deux formats SIMULÉ depuis la réponse JSON du Go Backend, configurer le SDK et les caches hors ligne. Choisir un chemin inscriptible pour le binaire temporaire (`generateur`) et un préfixe de sortie (`rapport`) libre.
+`tools/qa-report` produit uniquement les deux formats SIMULÉ depuis la réponse JSON du Go Backend. Configurer le SDK et les caches hors ligne. Choisir un chemin inscriptible pour le binaire temporaire (`generateur`) et un préfixe de sortie (`rapport`) libre.
 
 ```sh
 go build -o "$generateur" ./tools/qa-report

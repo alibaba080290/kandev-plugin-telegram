@@ -56,4 +56,6 @@ Les identifiants suivent l’ordre du [SMOKE](SMOKE.md). Une ligne peut couvrir 
 go test -count=1 -json -run '^TestSmokeSim_' ./server/...
 ```
 
-Utiliser le [SDK épinglé et les caches administrés](../AGENTS.md#contrôles-hors-ligne). Dans un bac à sable sans sockets, consulter le reçu Go Backend de l’étape sur le SHA exact. Les scénarios RÉEL exigent les capacités du [contrôleur de recette](../tools/qa-controller/SPEC.md) et les actions manuelles indiquées. Un scénario RÉEL à exécuter après installation du contrôleur reste une réserve ouverte.
+Utiliser le [SDK épinglé et les caches administrés](../AGENTS.md#contrôles-hors-ligne). Dans un bac à sable sans sockets, consulter le reçu Go Backend de l’étape sur le SHA exact.
+
+Pour le RÉEL sur le SHA relu, suivre la [procédure QA avec Dev Tools 0.7](../AGENTS.md#recette-réel-avec-dev-tools-07). Les colonnes de la matrice indiquent les observations attendues et les gestes manuels. Les capacités disponibles du [contrôleur](../tools/qa-controller/SPEC.md) déterminent les scénarios qu’il peut exécuter. Consigner les scénarios restants et les preuves manuelles dans le plan du lot.
