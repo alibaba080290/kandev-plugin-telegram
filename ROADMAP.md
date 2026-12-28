@@ -30,21 +30,28 @@ Tous les lots utilisent les [contrôles hors ligne](AGENTS.md#contrôles-hors-li
 
 ## TG-V2c · Supervision et réveil
 
-- **État** — En cours.
+- **État** — Intégré par la PR #5 dans `7eccda4`, recette à faire.
 - **Objectif** — Donner un point d'entrée de supervision du projet et une procédure de réveil.
 - **Dépendances** — TG-V2b intégré. Tout réveil natif dépend d'un contrat établi par l'[audit SDK](docs/AUDIT-P0.md#données-de-tâche-et-réveil), d'une capacité autorisée et d'une vérification sur le Kandev de test.
 - **Critères d'acceptation** — `/projet` présente les informations disponibles sur le projet, et `/aide` décrit les commandes actives et le parcours de réveil. Utiliser un réveil manuel tant que les conditions du réveil natif restent à établir.
 - **Contrôles** — Appliquer les contrôles communs. Tester les deux commandes, les données indisponibles et le parcours de réveil retenu dans un SMOKE sur le bot et le Kandev de test.
 
-## Phases ultérieures
+## TG-QA · Automatisation de la recette
 
-### TG-QA · Automatisation de la recette
-
+- **État** — Intégré par la PR #6 dans `7cf7dbd`. Banc SIMULÉ, recette RÉEL à faire.
 - **Objectif** — Créer un banc simulé et un contrôleur administré sur une instance Kandev de test existante. Identifier chaque rapport comme SIMULÉ ou RÉEL selon l’environnement effectivement utilisé.
-- **Dépendances** — TG-V2c intégré, SDK épinglé, instance TEST existante et bot dédié. Le mainteneur installe et admet le [contrôleur](tools/qa-controller/INSTALL.md) et confirme l’adaptateur d’intégration de Kandev 0.109.0.
+- **Dépendances** — TG-V2c intégré, SDK épinglé, instance TEST existante et bot dédié. Le mainteneur installe et admet le [contrôleur](tools/qa-controller/INSTALL.md).
 - **Critères d’acceptation** — Couvrir les scénarios automatisables de la [matrice](docs/QA-MATRICE.md), vérifier le contrôleur avec Docker factice et produire les rapports Markdown et JSON sur le SHA testé.
-- **État** — Développement et revue du banc SIMULÉ et du dossier du contrôleur. Les réserves réelles demeurent ouvertes avant déploiement.
-- **Réserves liées** — [REC-V2a et REC-V2b, ainsi que R1](#p1), suivent TG-V2A-QA-R01, TG-V2B-QA-R01 et la compatibilité Kandev avec le SDK. [TG-V2C-QA-R01](docs/SMOKE.md#supervision-et-réveil-tg-v2c) couvre le point projet, l’aide et le réveil.
+- **Contrôles** — La CI exécute `make test`, qui inclut `test-qa-controller` et `test-qa-report`.
+
+## TG-RECETTE · Première recette Telegram RÉELLE
+
+- **État** — En cours.
+- **Objectif** — Produire les premiers reçus `REAL` sur le SHA relu via les opérations de recette de Kandev Dev Tools 0.7. Le mainteneur effectue les gestes utilisateur prévus par la [matrice](docs/QA-MATRICE.md), et le pilote consigne leurs résultats.
+- **Dépendances** — TG-QA intégré, contrôleur admis, instance TEST isolée et bot dédié.
+- **Réserves ouvertes** — TG-V2A-QA-R01, TG-V2B-QA-R01 et [R1](#p1), ainsi que [TG-V2C-QA-R01](docs/SMOKE.md#supervision-et-réveil-tg-v2c). Le mainteneur décide de chaque levée à partir des preuves RÉEL complètes exigées par la matrice pour le SHA testé.
+
+## Phases ultérieures
 
 ### TG-REPRISE · Reprise après un avis consultatif
 
@@ -75,6 +82,8 @@ Retiré par décision du mainteneur (2026-12-23), aucune dépendance de reconnai
 - **R-V2b-1** — Une réponse peut être perdue en cas d'arrêt brutal après la persistance de l'offset du poller.
 - **OBS-3** — Une interruption entre deux réservations peut laisser une demande en attente d'un envoi.
 - **B-4** — Dev Tools ne met pas à jour le corps d'une PR existante avec `github_publish`.
+- **B-6** — Réconcilier `github_publish` après un push lorsque la lecture de l’état distant reflète le changement avec retard.
+- **B-7** — Étendre `tools/qa-report` aux reçus `REAL` sur décision du mainteneur.
 - **B-1** — Dev Tools reçoit une réponse HTTP 400 à la consultation des alertes Dependabot.
 - **CONF-02** — Examiner l’ajout de `make check-privacy` à la CI.
 
