@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import secrets
 import signal
+import socket
 import stat
 import subprocess
 import sys
@@ -24,6 +25,7 @@ HEX = re.compile(r"[a-f0-9]{64}")
 RUN_ID = re.compile(r"[a-f0-9]{32}")
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:[+-][A-Za-z0-9.-]+)?")
+TARGET_VERSION = "0.109.0"
 TOKEN = re.compile(r"(?<![0-9])[0-9]+:[A-Za-z0-9_-]{30,}")
 LOG_STAMP = re.compile(r"(?m)^[0-9]{4}[-/][0-9]{2}[-/][0-9]{2}[T ][0-9:.+-]+(?:Z| ?UTC)? +")
 LOOPBACK = "127.0.0.1"
@@ -34,9 +36,36 @@ SUITE_FILE = Path(__file__).with_name("suite") / "scenarios.json"
 MAX_HTTP = 2 * 1024 * 1024
 MAX_PACKAGE = 128 * 1024 * 1024
 HTTP_TIMEOUT = 8
+STARTUP_TIMEOUT = 120
+INSTALL_TIMEOUT = 120
+TIMEOUTS = {
+    "startup_timeout_seconds": (STARTUP_TIMEOUT, 10, 300),
+    "install_timeout_seconds": (INSTALL_TIMEOUT, 30, 300),
+    "http_timeout_seconds": (HTTP_TIMEOUT, 2, 30),
+}
 BOT_CONNECT_TIMEOUT = 60
 BOT_CONNECT_INTERVAL = 2
 INTERRUPT_SIGNALS = {signal.SIGTERM, signal.SIGINT, signal.SIGHUP}
+READY_ROUTE = "/ready"
+INSTALL_ROUTE = "/api/plugins/install"
+PHASES = ("start", "ready", "install", "handshake", "before_restart", "restart", "after_restart", "stop")
+UNCERTAIN_INSTALL_CODES = frozenset({"install_timeout", "install_response_lost"})
+INCOMPLETE_CODES = frozenset({"install_identity_unverified"})
+ERROR_CODES = frozenset({
+    "busy", "configuration_or_evidence_unavailable", "docker_failed", "docker_logs_failed",
+    "install_identity_unverified", "install_not_applied",
+    "install_rejected_starting", "install_response_lost", "install_timeout",
+    "integration_response_unverified", "interrupted", "invalid_arguments",
+    "invalid_artifact", "invalid_configuration", "invalid_private_file",
+    "invalid_test_authentication", "invalid_test_token", "logs_unavailable",
+    "memory_unmeasured", "package_version_conflict", "plugin_manifest_or_handshake_unverified",
+    "ready_contract_unverified", "resource_limits_unverified", "restart_unverified",
+    "scenario_driver_failed", "scenario_evidence_unverified", "start_unverified",
+    "stop_unverified", "suite_incomplete", "suite_invalid", "target_already_running",
+    "target_rejected", "test_bot_not_connected", "test_http_oversize",
+    "test_http_response_unavailable", "test_http_unavailable",
+    "test_http_unexpected_status", "test_not_ready",
+})
 
 _CLEANUP = False
 # None outside the part of a run that owns the target and publishes a receipt.
@@ -84,7 +113,7 @@ def load_config(path):
         or not re.fullmatch(r"sha256:[a-f0-9]{64}", cfg["image_id"])
         or not re.fullmatch(r"[1-9][0-9]{0,4}/tcp", cfg["container_http_port"])
         or not SHA.fullmatch(cfg["sdk_commit"])
-        or cfg["expected_kandev_version"] != "0.109.0"
+        or cfg["expected_kandev_version"] != TARGET_VERSION
         or type(cfg["memory_mib"]) is not int
         or not 6 <= cfg["memory_mib"] <= 8192
         or type(cfg["cpu_millis"]) is not int
@@ -94,6 +123,11 @@ def load_config(path):
         or not all(NAME.fullmatch(volume) for volume in cfg["volumes"])
     ):
         raise Refused("invalid_configuration")
+    for key, (default, minimum, maximum) in TIMEOUTS.items():
+        value = cfg.get(key, default)
+        if type(value) is not int or not minimum <= value <= maximum:
+            raise Refused("invalid_configuration")
+        cfg[key] = value
     cfg["memory_bytes"] = cfg["memory_mib"] * (1024 ** 2)
     for key in ("lock_file", "reports_dir", "artifact_dir", "bot_token_file", "headers_file", "redact_file"):
         cfg[key] = Path(cfg[key])
@@ -273,36 +307,147 @@ def read_package(path, expected):
 
 
 class Kandev:
-    def __init__(self, port, headers):
+    def __init__(self, port, headers, cfg=None):
         self.port = port
         self.headers = headers
+        cfg = cfg or {}
+        self.startup_timeout = cfg.get("startup_timeout_seconds", STARTUP_TIMEOUT)
+        self.install_timeout = cfg.get("install_timeout_seconds", INSTALL_TIMEOUT)
+        self.http_timeout = cfg.get("http_timeout_seconds", HTTP_TIMEOUT)
+        self.expected_version = cfg.get("expected_kandev_version", TARGET_VERSION)
+        self.install_attempts = 0
 
-    def request(self, method, route, *, body=None, headers=None, expected=200, timeout=HTTP_TIMEOUT):
-        client = http.client.HTTPConnection(LOOPBACK, self.port, timeout=timeout)
+    def request(self, method, route, *, body=None, headers=None, expected=200, timeout=None, deadline=None):
+        timeout = self.http_timeout if timeout is None else timeout
+        installing = method == "POST" and route == INSTALL_ROUTE
+        now = time.monotonic()
+        deadline = now + timeout if deadline is None else min(deadline, now + timeout)
+        remaining = deadline - now
+        if remaining <= 0:
+            raise Refused("test_http_unavailable")
+        client = http.client.HTTPConnection(LOOPBACK, self.port, timeout=remaining)
+        timer = None
+        upload_started = False
         try:
+            try:
+                client.connect()
+            except OSError:
+                raise Refused("test_http_unavailable") from None
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise Refused("test_http_unavailable")
+            # An inactivity timeout alone permits a slow response to extend the
+            # operation. Shut down the connected socket at the absolute deadline.
+            sock = client.sock
+            sock.settimeout(remaining)
+
+            def expire():
+                try:
+                    sock.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+
+            timer = threading.Timer(remaining, expire)
+            timer.daemon = True
+            timer.start()
+            client.auto_open = False
+            if time.monotonic() >= deadline:
+                raise Refused("test_http_unavailable")
+            if installing:
+                upload_started = True
+                self.install_attempts += 1
             client.request(method, route, body, {**self.headers, **(headers or {})})
-            resp = client.getresponse()
-            if resp.status == 409 and route == "/api/plugins/install":
-                raise Refused("package_version_conflict")
-            if resp.status != expected:
-                raise Refused("test_http_unexpected_status")
-            data = resp.read(MAX_HTTP + 1)
-            if len(data) > MAX_HTTP:
-                raise Refused("test_http_oversize")
-            return data
-        except (OSError, http.client.HTTPException):
-            raise Refused("test_http_unavailable") from None
+            with client.getresponse() as resp:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError
+                status = resp.status
+                if installing and status == 409:
+                    raise Refused("package_version_conflict")
+                if status != expected and not (status == 503 and (route == READY_ROUTE or installing)):
+                    raise Refused("test_http_unexpected_status")
+                data = resp.read(MAX_HTTP + 1)
+                if time.monotonic() >= deadline:
+                    raise TimeoutError
+                if len(data) > MAX_HTTP:
+                    raise Refused("test_http_oversize")
+                if resp.length:
+                    raise http.client.IncompleteRead(data, resp.length)
+                if route == READY_ROUTE:
+                    return status, data
+                if installing and status == 503:
+                    if self.is_starting(data):
+                        raise Refused("install_rejected_starting")
+                    raise Refused("test_http_unexpected_status")
+                return data
+        except (OSError, http.client.HTTPException) as error:
+            if upload_started:
+                if isinstance(error, TimeoutError) or time.monotonic() >= deadline:
+                    raise Refused("install_timeout") from None
+                raise Refused("install_response_lost") from None
+            raise Refused("test_http_response_unavailable") from None
         finally:
+            if timer is not None:
+                timer.cancel()
             client.close()
 
+    @staticmethod
+    def is_starting(data):
+        try:
+            document = json.loads(data)
+        except (ValueError, RecursionError):
+            return False
+        return isinstance(document, dict) and document.get("status") == "starting"
+
+    def plugin_record(self, *, deadline=None):
+        try:
+            record = json.loads(self.request("GET", PLUGIN_ROUTE, deadline=deadline))
+        except (ValueError, RecursionError):
+            raise Refused("integration_response_unverified") from None
+        if not isinstance(record, dict) or record.get("id") != PLUGIN:
+            raise Refused("integration_response_unverified")
+        return record
+
     def ready(self):
-        until = time.monotonic() + 40
-        while time.monotonic() < until:
+        deadline = time.monotonic() + self.startup_timeout
+        consecutive = 0
+        observed_starting = False
+        while time.monotonic() < deadline:
             try:
-                self.request("GET", "/health")
-                return
-            except Refused:
-                time.sleep(1)
+                status, data = self.request("GET", READY_ROUTE, deadline=deadline)
+                document = json.loads(data)
+            except Refused as failure:
+                if str(failure) not in {"test_http_unavailable", "test_http_response_unavailable"}:
+                    raise Refused("ready_contract_unverified") from None
+                consecutive = 0
+            except (ValueError, RecursionError):
+                raise Refused("ready_contract_unverified") from None
+            else:
+                if (
+                    not isinstance(document, dict) or document.get("service") != "kandev"
+                    or document.get("version") != self.expected_version
+                    or document.get("status") != ("starting" if status == 503 else "ok")
+                ):
+                    raise Refused("ready_contract_unverified")
+                if status == 503:
+                    observed_starting = True
+                    consecutive = 0
+                else:
+                    consecutive += 1
+                    remaining = deadline - time.monotonic()
+                    if consecutive == 2 and remaining > 0:
+                        try:
+                            record = self.plugin_record(deadline=deadline)
+                        except Refused:
+                            consecutive = 0
+                        else:
+                            if time.monotonic() < deadline:
+                                return {
+                                    "version": document["version"],
+                                    "observed": "starting_then_ok" if observed_starting else "ok_first",
+                                }, record
+            remaining = deadline - time.monotonic()
+            if remaining > 0:
+                time.sleep(min(1, remaining))
         raise Refused("test_not_ready")
 
     def install(self, package, version):
@@ -311,11 +456,12 @@ class Kandev:
                  'Content-Disposition: form-data; name="package"; filename="telegram.tar.gz"\r\n'
                  "Content-Type: application/gzip\r\n\r\n").encode()
         end = f"\r\n--{boundary}--\r\n".encode()
-        installed = json.loads(self.request("POST", "/api/plugins/install", body=(start, package, end),
+        installed = json.loads(self.request("POST", INSTALL_ROUTE, body=(start, package, end),
                     headers={"Content-Type": f"multipart/form-data; boundary={boundary}",
-                             "Content-Length": str(len(start) + len(package) + len(end))}, expected=201))
+                             "Content-Length": str(len(start) + len(package) + len(end))},
+                    expected=201, timeout=self.install_timeout))
         if installed.get("warning"):
-            raise Refused("plugin_handshake_failed")
+            raise Refused("plugin_manifest_or_handshake_unverified")
         self.check_plugin(installed["plugin"], version)
 
     @staticmethod
@@ -335,7 +481,7 @@ class Kandev:
         while (remaining := until - time.monotonic()) > 0:
             try:
                 status = json.loads(self.request(
-                    "GET", PLUGIN_ROUTE + "/webhooks/status", timeout=min(HTTP_TIMEOUT, remaining),
+                    "GET", PLUGIN_ROUTE + "/webhooks/status", timeout=min(self.http_timeout, remaining),
                 ))
             except (Refused, ValueError):
                 status = None
@@ -377,10 +523,22 @@ def receipt_hash(report):
 
 
 def add_result(report, case, result, proof):
+    if result == "failed":
+        record_failure_phase(report)
     report["scenarios"].append({
         "id": case, "result": result,
         "proof_sha256": sha256(canonical(proof)) if proof is not None else None,
     })
+
+
+def record_failure_phase(report):
+    if report["failure_phase"] is None:
+        report["failure_phase"] = report["phase_reached"]
+
+
+def record_error(report, code):
+    record_failure_phase(report)
+    report["errors"].append(code)
 
 
 def execute_suite(cfg, target, artifact, package, report):
@@ -399,17 +557,40 @@ def execute_suite(cfg, target, artifact, package, report):
     headers = json.loads(private_file(cfg["headers_file"]))
     if not isinstance(headers, dict) or set(headers) - {"Authorization", "Cookie", "Origin"}:
         raise Refused("invalid_test_authentication")
-    api = Kandev(target.port, headers)
-    api.ready()
-    api.install(package, artifact["plugin_version"])
+    api = Kandev(target.port, headers, cfg)
+    report["phase_reached"] = "ready"
+    ready_contract, _ = api.ready()
+    report["ready_contract"] = ready_contract
+    report["kandev_version"] = ready_contract["version"]
+    report["phase_reached"] = "install"
+    try:
+        api.install(package, artifact["plugin_version"])
+    except Refused as failure:
+        if str(failure) not in UNCERTAIN_INSTALL_CODES:
+            raise
+        record_error(report, str(failure))
+        observed_version = api.plugin_record().get("version")
+        if not isinstance(observed_version, str) or not VERSION.fullmatch(observed_version):
+            raise Refused("integration_response_unverified") from None
+        if observed_version != artifact["plugin_version"]:
+            raise Refused("install_not_applied") from None
+        raise Refused("install_identity_unverified") from None
+    finally:
+        report["install_attempts"] = api.install_attempts
+    report["phase_reached"] = "handshake"
     add_result(report, "installation-et-handshake", "passed", {"package_sha256": artifact["package_sha256"]})
     api.connected()
     add_result(report, "bot-connecte", "passed", True)
+    report["phase_reached"] = "before_restart"
     check_phase(cfg, target, report, cases, "before_restart")
 
+    report["phase_reached"] = "restart"
     target.restart()
-    api.ready()
-    api.check_plugin(json.loads(api.request("GET", PLUGIN_ROUTE)), artifact["plugin_version"])
+    report["phase_reached"] = "after_restart"
+    restarted_contract, record = api.ready()
+    if restarted_contract["version"] != ready_contract["version"]:
+        raise Refused("ready_contract_unverified")
+    api.check_plugin(record, artifact["plugin_version"])
     api.connected()
     add_result(report, "redemarrage-et-handshake", "passed", True)
     check_phase(cfg, target, report, cases, "after_restart")
@@ -443,13 +624,13 @@ def check_phase(cfg, target, report, cases, phase):
         except (Refused, ValueError, KeyError, TypeError):
             add_result(report, case["id"], "failed", None)
             continue
-        if canonical(observed) != canonical(required):
+        if canonical(observed) != canonical(required) or (
+            case["id"] == "compatibilite-r1" and observed.get("kandev_version") != report["kandev_version"]
+        ):
             add_result(report, case["id"], "failed", None)
         else:
             add_result(report, case["id"], "passed", {"observations": observed, "evidence_sha256": evidence})
             report["scenarios"][-1]["evidence_sha256"] = evidence
-            if case["id"] == "compatibilite-r1":
-                report["kandev_version"] = observed["kandev_version"]
 
 
 def utc_now():
@@ -473,6 +654,8 @@ def run_receipt(cfg, artifact, package_path, redact_terms, *, label="REAL", keep
             "schema_version": 1, "label": label, **artifact,
             "kandev_version": None, "image_id": cfg["image_id"],
             "started_at": utc_now(), "scenarios": [], "errors": [],
+            "phase_reached": "start", "failure_phase": None,
+            "ready_contract": None, "install_attempts": 0,
             "command": f"kandev-qa-recette run --sha {artifact['sha']}",
         }
         samples = []
@@ -489,32 +672,42 @@ def run_receipt(cfg, artifact, package_path, redact_terms, *, label="REAL", keep
                         _CLEANUP = True
             except Interrupted:
                 _SIGNALLED = True
+                record_failure_phase(report)
             except Refused as failure:
-                report["errors"].append(str(failure))
+                record_error(report, str(failure))
             except (OSError, KeyError, TypeError, ValueError, AttributeError, RecursionError):
-                report["errors"].append("integration_response_unverified")
+                record_error(report, "integration_response_unverified")
             finally:
                 _CLEANUP = True
+                report["phase_reached"] = "stop"
                 try:
                     target.stop()
                 except (Refused, OSError, KeyError, TypeError, ValueError, AttributeError, RecursionError):
-                    report["errors"].append("stop_unverified")
+                    record_error(report, "stop_unverified")
 
             report["memory"] = {
                 "method": "docker stats --no-stream",
                 "samples": len(samples), "max_bytes": max(samples, default=None),
             }
             if not samples:
-                report["errors"].append("memory_unmeasured")
+                record_error(report, "memory_unmeasured")
             try:
                 raw_log = target.logs()
             except Refused:
                 raw_log = ""
-                report["errors"].append("logs_unavailable")
+                record_error(report, "logs_unavailable")
             log = redact(raw_log, [*redact_terms, str(target.port)])
-            if report["errors"] or any(case["result"] == "failed" for case in report["scenarios"]):
+            errors = set(report["errors"])
+            scenarios = report["scenarios"]
+            incomplete_errors = (
+                bool(errors & INCOMPLETE_CODES)
+                and errors <= INCOMPLETE_CODES | UNCERTAIN_INSTALL_CODES
+            )
+            if (errors and not incomplete_errors) or any(case["result"] == "failed" for case in scenarios):
                 report["result"] = "failed"
-            elif not report["kandev_version"] or any(case["result"] != "passed" for case in report["scenarios"]):
+            elif errors or not report["kandev_version"] or not scenarios or any(
+                case["result"] != "passed" or not case["proof_sha256"] for case in scenarios
+            ):
                 report["result"] = "incomplete"
             else:
                 report["result"] = "passed"
@@ -543,7 +736,7 @@ def publish(root, report, log, *, keep_mask):
             # The pending-signal snapshot immediately after rename commits the outcome.
             if signal.sigpending() & INTERRUPT_SIGNALS or _SIGNALLED:
                 report["result"] = "interrupted"
-                report["errors"].append("interrupted")
+                record_error(report, "interrupted")
                 try:
                     write_reports(published, report, replace=True)
                 except OSError:
@@ -574,9 +767,14 @@ def write_report_file(path, text, *, replace):
 def write_reports(directory, report, *, replace=False):
     report["receipt_sha256"] = receipt_hash(report)
     write_report_file(directory / "report.json", json.dumps(report, indent=2, sort_keys=True) + "\n", replace=replace)
+    observed = (report["ready_contract"] or {}).get("observed")
     rows = [f"# Recette {report['label']}", "", f"- SHA testé `{report['sha']}`",
             f"- Résultat `{report['result']}`", f"- Image `{report['image_id']}`",
             f"- Version Kandev observée `{report['kandev_version']}`",
+            f"- Contrat de disponibilité observé `{observed}`",
+            f"- Dernière phase engagée `{report['phase_reached']}`",
+            f"- Première phase en échec `{report['failure_phase']}`",
+            f"- Tentatives d’envoi du paquet `{report['install_attempts']}`",
             f"- SDK `{report['sdk_commit']}`", f"- Plugin `{report['plugin_version']}`",
             f"- Empreinte du rapport `{report['receipt_sha256']}`", "",
             "| Scénario | SIMULÉ | RÉEL |", "| --- | --- | --- |"]

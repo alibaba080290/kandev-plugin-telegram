@@ -1,12 +1,17 @@
+import ast
 import copy
 from contextlib import ExitStack, redirect_stdout
 import fcntl
+import http.client
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
 import os
 from pathlib import Path
 import signal
 import tempfile
+import threading
+import time
 import unittest
 from unittest.mock import patch
 
@@ -19,6 +24,108 @@ TOKEN = "fixture-secret"
 FIXTURE = Path(__file__).with_name("test-fake-docker")
 BOT_STARTING = b'{"configured":true,"running":true,"connected":false}'
 BOT_CONNECTED = b'{"configured":true,"running":true,"connected":true}'
+TARGET_VERSION = "0.109.0"
+READY = (200, b'{"service":"kandev","version":"0.109.0","status":"ok"}')
+INSTALL_ROUTE = "/api/plugins/install"
+
+
+class StartupAPI:
+    def __init__(self, restarted, *, starting=2, mode="normal"):
+        self.restarted = restarted
+        self.starting = starting
+        self.mode = mode
+        self.routes = []
+        self.probes = [0, 0]
+        self.installed = False
+
+    def reply(self, method, route, headers, read_body):
+        phase = int(self.restarted())
+        self.routes.append((phase, method, route))
+        starting = self.probes[phase] < self.starting if route == "/ready" else self.probes[phase] <= self.starting
+        version = "0.1.0" if phase and self.mode == "changed_version" else TARGET_VERSION
+        ready = {"service": "kandev", "version": version, "status": "starting" if starting else "ok"}
+        if route == "/health":
+            return 200, {"status": "ok"}
+        if route == "/ready":
+            self.probes[phase] += 1
+            if self.mode == "missing_ready":
+                return 404, {}
+            if self.mode == "invalid_ready":
+                return 200, b"{"
+            if self.mode == "missing_version":
+                return 200, {"service": "kandev", "status": "ok"}
+            return (503 if starting else 200), ready
+        if starting or (route == INSTALL_ROUTE and self.mode == "reject_starting"):
+            return 503, {**ready, "status": "starting"}  # POST body stays unread.
+        if headers.get("Authorization") != "fixture-auth":
+            return 401, {}
+        plugin = {
+            "id": controller.PLUGIN, "version": "0.4.0" if self.installed else "0.3.0",
+            "api_version": 1, "status": "active",
+            "capabilities": {"api_read": ["tasks", "interactions", "workflows", "workspaces", "repositories"]},
+            "agent_tools": [{"name": name} for name in sorted(controller.TOOL_NAMES)],
+        }
+        if route == controller.PLUGIN_ROUTE:
+            if self.mode == "missing_plugin" or (self.mode == "lost_missing" and self.installed):
+                return 404, {}
+            return 200, plugin
+        if route == INSTALL_ROUTE:
+            read_body()
+            if self.mode == "conflict":
+                return 409, {"error": "fixture version conflict"}
+            self.installed = self.mode != "lost_old_version"
+            if self.mode in {"timeout", "lost", "lost_missing", "lost_old_version"}:
+                return None, None
+            if self.mode == "activation_warning":
+                return 201, {"plugin": {**plugin, "version": "0.4.0"},
+                             "warning": "fixture activation error"}
+            if self.mode == "inactive":
+                return 201, {"plugin": {**plugin, "version": "0.4.0", "status": "registered"}}
+            return 201, {"plugin": {**plugin, "version": "0.4.0"}}
+        return 200, BOT_CONNECTED
+
+    def connect(self, client):
+        fixture = self
+
+        class FakeSocket:
+            def __init__(self):
+                self.data = bytearray()
+
+            def sendall(self, data):
+                self.data.extend(data)
+
+            def makefile(self, _mode):
+                head, body = bytes(self.data).split(b"\r\n\r\n", 1)
+                request, *fields = head.decode().split("\r\n")
+                method, route, _protocol = request.split()
+                headers = dict(field.split(": ", 1) for field in fields)
+                def read_body():
+                    if len(body) != int(headers["Content-Length"]):
+                        raise AssertionError("incomplete multipart fixture")
+                    return body
+
+                status, result = fixture.reply(method, route, headers, read_body)
+                if status is None:
+                    if fixture.mode == "timeout":
+                        class TimedOutStream(io.BytesIO):
+                            def readline(self, *_args):
+                                raise TimeoutError
+
+                        return TimedOutStream()
+                    return io.BytesIO()
+                data = result if isinstance(result, bytes) else json.dumps(result).encode()
+                return io.BytesIO(f"HTTP/1.1 {status} Fixture\r\nContent-Length: {len(data)}\r\n\r\n".encode() + data)
+
+            def close(self):
+                pass
+
+            def shutdown(self, _direction):
+                pass
+
+            def settimeout(self, _seconds):
+                pass
+
+        client.sock = FakeSocket()
 
 
 class ControllerTest(unittest.TestCase):
@@ -77,6 +184,336 @@ class ControllerTest(unittest.TestCase):
 
     def commands(self):
         return [json.loads(line) for line in self.trace.read_text().splitlines()]
+
+    def startup_run(self, mode="normal", *, loopback=False, starting=2, stop_fails=False):
+        fixture = StartupAPI(lambda: any(call[:2] == ["container", "restart"] for call in self.commands()),
+                             mode=mode, starting=starting)
+        headers = self.root / "startup-headers"
+        headers.write_text('{"Authorization":"fixture-auth"}')
+        headers.chmod(0o600)
+        self.config.update(headers_file=headers, expected_kandev_version=TARGET_VERSION,
+                           startup_timeout_seconds=6, install_timeout_seconds=0.1)
+        self.fake_clock()
+        with ExitStack() as stack:
+            if loopback:
+                class Handler(BaseHTTPRequestHandler):
+                    def reply(self):
+                        status, result = fixture.reply(
+                            self.command, self.path, self.headers,
+                            lambda: self.rfile.read(int(self.headers["Content-Length"])),
+                        )
+                        if status is None:
+                            if fixture.mode == "timeout":
+                                time.sleep(0.3)
+                            return
+                        data = result if isinstance(result, bytes) else json.dumps(result).encode()
+                        self.send_response(status)
+                        self.send_header("Content-Length", str(len(data)))
+                        self.end_headers()
+                        self.wfile.write(data)
+
+                    do_GET = do_POST = reply
+
+                    def log_message(self, *_args):
+                        pass
+
+                try:
+                    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+                except PermissionError:
+                    if os.environ.get("KANDEV_QA_REQUIRE_LOOPBACK") == "1":
+                        raise
+                    self.skipTest("loopback socket creation denied")
+                stack.enter_context(server)
+                thread = threading.Thread(target=server.serve_forever)
+                thread.start()
+                stack.callback(thread.join)
+                stack.callback(server.shutdown)
+                self.record["HostConfig"]["PortBindings"]["8080/tcp"][0]["HostPort"] = str(server.server_port)
+            else:
+                stack.enter_context(patch.object(http.client.HTTPConnection, "connect", autospec=True,
+                                                 side_effect=fixture.connect))
+            if stop_fails:
+                real_stop = controller.Target.stop
+
+                def stop(target):
+                    real_stop(target)
+                    raise controller.Refused("stop_unverified")
+
+                stack.enter_context(patch.object(controller.Target, "stop", autospec=True, side_effect=stop))
+            self.docker_record.write_text(json.dumps(self.record))
+            run = controller.run(self.config, self.artifact, self.package, [TOKEN], label="SIMULATED")
+        report = json.loads((self.config["reports_dir"] / run / "report.json").read_text())
+        self.assertFalse(json.loads(self.docker_record.read_text())["State"]["Running"])
+        return report, fixture.routes
+
+    def assert_startup_and_restart(self, report, routes):
+        self.assertEqual(routes[:6], [
+            *([(0, "GET", "/ready")] * 4),
+            (0, "GET", controller.PLUGIN_ROUTE), (0, "POST", INSTALL_ROUTE),
+        ])
+        self.assertEqual([route for route in routes if route[0] == 1][:5], [
+            *([(1, "GET", "/ready")] * 4), (1, "GET", controller.PLUGIN_ROUTE),
+        ])
+        self.assertEqual(sum(route == INSTALL_ROUTE for _, _, route in routes), 1)
+        self.assertFalse(any(route == "/health" for _, _, route in routes))
+        self.assertEqual(report["ready_contract"], {"version": TARGET_VERSION, "observed": "starting_then_ok"})
+        self.assertEqual(report["kandev_version"], TARGET_VERSION)
+        self.assertEqual(report["install_attempts"], 1)
+        self.assertEqual(report["errors"], [])
+        self.assertEqual(report["result"], "incomplete")
+        self.assertEqual(report["phase_reached"], "stop")
+        self.assertIsNone(report["failure_phase"])
+        self.assertIn("redemarrage-et-handshake", {case["id"] for case in report["scenarios"]})
+
+    def test_startup_requires_stable_ready_and_authenticated_read_on_both_boots(self):
+        self.assert_startup_and_restart(*self.startup_run())
+
+    def test_loopback_startup_and_restart(self):
+        self.assert_startup_and_restart(*self.startup_run(loopback=True))
+
+    def assert_install_failure(self, mode, result, errors, lookups, *, loopback=False):
+        report, routes = self.startup_run(mode, loopback=loopback)
+        self.assertEqual(sum(route == INSTALL_ROUTE for _, _, route in routes), 1)
+        self.assertEqual(sum(route == controller.PLUGIN_ROUTE for _, _, route in routes), lookups)
+        self.assertEqual(report["scenarios"], [])
+        self.assertEqual(report["errors"], errors)
+        self.assertEqual(report["result"], result)
+        self.assertEqual(report["install_attempts"], 1)
+        self.assertEqual(report["phase_reached"], "stop")
+        self.assertEqual(report["failure_phase"], "install")
+
+    def test_lost_response_with_new_version_is_not_installation_proof(self):
+        self.assert_install_failure("lost", "incomplete", ["install_response_lost", "install_identity_unverified"], 2)
+
+    def test_loopback_lost_response_after_upload(self):
+        self.assert_install_failure("lost", "incomplete", ["install_response_lost", "install_identity_unverified"], 2,
+                                    loopback=True)
+
+    def test_install_timeout_is_not_retried(self):
+        self.assert_install_failure("timeout", "incomplete", ["install_timeout", "install_identity_unverified"], 2)
+
+    def test_loopback_install_timeout_after_upload(self):
+        self.assert_install_failure("timeout", "incomplete", ["install_timeout", "install_identity_unverified"], 2,
+                                    loopback=True)
+
+    def test_lost_response_and_failed_lookup_fail_closed(self):
+        self.assert_install_failure("lost_missing", "failed", ["install_response_lost", "test_http_unexpected_status"], 2)
+
+    def test_lost_response_with_old_version_fails_without_resending(self):
+        self.assert_install_failure("lost_old_version", "failed", ["install_response_lost", "install_not_applied"], 2)
+
+    def test_install_503_starting_is_a_refusal(self):
+        self.assert_install_failure("reject_starting", "failed", ["install_rejected_starting"], 1)
+
+    def test_same_version_conflict_credits_no_scenario(self):
+        self.assert_install_failure("conflict", "failed", ["package_version_conflict"], 1)
+
+    def test_generic_activation_warning_credits_no_scenario(self):
+        self.assert_install_failure("activation_warning", "failed", ["plugin_manifest_or_handshake_unverified"], 1)
+
+    def test_inactive_plugin_credits_no_scenario(self):
+        self.assert_install_failure("inactive", "failed", ["plugin_manifest_or_handshake_unverified"], 1)
+
+    def test_cleanup_error_preserves_first_failure_phase(self):
+        report, _ = self.startup_run("conflict", stop_fails=True)
+        self.assertEqual(report["errors"], ["package_version_conflict", "stop_unverified"])
+        self.assertEqual(report["result"], "failed")
+        self.assertEqual(report["failure_phase"], "install")
+        self.assertEqual(report["phase_reached"], "stop")
+
+    def test_receipt_requires_complete_evidence_and_clean_stop(self):
+        for version, proof, scenario_result, stop_error, result in (
+            (None, "0" * 64, "passed", False, "incomplete"),
+            (TARGET_VERSION, None, "passed", False, "incomplete"),
+            (TARGET_VERSION, None, "unavailable", False, "incomplete"),
+            (TARGET_VERSION, "0" * 64, "passed", True, "failed"),
+        ):
+            with self.subTest(version=version, proof=proof, stop_error=stop_error):
+                def record_suite(_cfg, _target, _artifact, _package, report):
+                    report["kandev_version"] = version
+                    report["scenarios"].append({
+                        "id": "fixture-proof", "result": scenario_result, "proof_sha256": proof,
+                    })
+
+                real_stop = controller.Target.stop
+
+                def stop(target):
+                    real_stop(target)
+                    if stop_error:
+                        raise controller.Refused("stop_unverified")
+
+                with patch.object(controller, "execute_suite", side_effect=record_suite), \
+                        patch.object(controller.Target, "stop", autospec=True, side_effect=stop):
+                    run = controller.run(self.config, self.artifact, self.package, [TOKEN], label="SIMULATED")
+                report = json.loads((self.config["reports_dir"] / run / "report.json").read_text())
+                self.assertEqual(report["result"], result)
+                self.assertEqual(report["errors"], ["stop_unverified"] if stop_error else [])
+                self.assertEqual(report["failure_phase"], "stop" if stop_error else None)
+
+    def test_ready_contract_and_plugin_lookup_fail_closed(self):
+        for mode, starting, expected in (
+            ("missing_ready", 0, "ready_contract_unverified"),
+            ("invalid_ready", 0, "ready_contract_unverified"),
+            ("missing_version", 0, "ready_contract_unverified"),
+            ("normal", 10, "test_not_ready"),
+            ("missing_plugin", 0, "test_not_ready"),
+        ):
+            with self.subTest(mode=mode, starting=starting):
+                report, routes = self.startup_run(mode, starting=starting)
+                self.assertEqual(report["errors"], [expected])
+                self.assertEqual(report["result"], "failed")
+                self.assertEqual(report["scenarios"], [])
+                self.assertEqual(report["install_attempts"], 0)
+                self.assertFalse(any(route in {"/health", INSTALL_ROUTE} for _, _, route in routes))
+
+    def test_changed_version_after_restart_fails_without_reinstall(self):
+        report, routes = self.startup_run("changed_version", starting=0)
+        self.assertEqual(report["errors"], ["ready_contract_unverified"])
+        self.assertEqual(report["ready_contract"], {"version": TARGET_VERSION, "observed": "ok_first"})
+        self.assertEqual(report["kandev_version"], TARGET_VERSION)
+        self.assertEqual(report["result"], "failed")
+        self.assertEqual(report["failure_phase"], "after_restart")
+        self.assertEqual(sum(route == INSTALL_ROUTE for _, _, route in routes), 1)
+        self.assertNotIn("redemarrage-et-handshake", {case["id"] for case in report["scenarios"]})
+
+    def test_connect_failure_emits_no_post(self):
+        api = controller.Kandev(8090, {})
+        with patch.object(http.client.HTTPConnection, "connect", side_effect=ConnectionRefusedError), \
+                patch.object(http.client.HTTPConnection, "send") as send:
+            with self.assertRaisesRegex(controller.Refused, "^test_http_unavailable$"):
+                api.install(b"fixture", "0.4.0")
+        send.assert_not_called()
+        self.assertEqual(api.install_attempts, 0)
+
+    def test_ready_requests_and_sleeps_share_an_absolute_deadline(self):
+        api = controller.Kandev(8090, {}, {"startup_timeout_seconds": 4, "http_timeout_seconds": 3})
+        elapsed = 0
+        sleeps = []
+        requests = []
+
+        def sleep(seconds):
+            nonlocal elapsed
+            elapsed += seconds
+            sleeps.append(seconds)
+
+        def request(_method, route, *, deadline=None, **_kwargs):
+            nonlocal elapsed
+            requests.append((route, deadline))
+            if route == "/ready":
+                elapsed += 1.25
+                return READY
+            self.assertEqual(deadline, 4)
+            elapsed = deadline
+            raise controller.Refused("test_http_response_unavailable")
+
+        with patch.object(controller.time, "monotonic", side_effect=lambda: elapsed), \
+                patch.object(controller.time, "sleep", side_effect=sleep), \
+                patch.object(api, "request", side_effect=request):
+            with self.assertRaisesRegex(controller.Refused, "^test_not_ready$"):
+                api.ready()
+        self.assertEqual(requests, [("/ready", 4), ("/ready", 4), (controller.PLUGIN_ROUTE, 4)])
+        self.assertEqual(sleeps, [1])
+        self.assertEqual(elapsed, 4)
+
+    def test_ready_caps_last_sleep_to_remaining_time(self):
+        sleeps = self.fake_clock()
+        api = controller.Kandev(8090, {}, {"startup_timeout_seconds": 1.25})
+        starting = (503, b'{"service":"kandev","version":"0.109.0","status":"starting"}')
+        with patch.object(api, "request", return_value=starting) as request:
+            with self.assertRaisesRegex(controller.Refused, "^test_not_ready$"):
+                api.ready()
+        self.assertEqual(sleeps, [1, 0.25])
+        self.assertEqual([call.kwargs["deadline"] for call in request.call_args_list], [1.25, 1.25])
+
+    def test_install_consumes_connection_time_and_times_out_late_headers(self):
+        api = controller.Kandev(8090, {}, {"install_timeout_seconds": 10})
+        elapsed = 0
+        socket_timeouts = []
+
+        def connect():
+            nonlocal elapsed
+            elapsed += 7
+
+        def time_out():
+            nonlocal elapsed
+            elapsed += 3
+            response.status = 409
+            return response_context
+
+        with patch.object(controller.time, "monotonic", side_effect=lambda: elapsed), \
+                patch.object(http.client, "HTTPConnection") as constructor, \
+                patch.object(controller.threading, "Timer") as timer:
+            connection = constructor.return_value
+            connection.connect.side_effect = connect
+            connection.sock.settimeout.side_effect = socket_timeouts.append
+            response_context = connection.getresponse.return_value
+            response = response_context.__enter__.return_value
+            connection.getresponse.side_effect = time_out
+            with self.assertRaisesRegex(controller.Refused, "^install_timeout$"):
+                api.install(b"fixture", "0.4.0")
+            self.assertEqual(constructor.call_args.kwargs["timeout"], 10)
+            self.assertEqual(timer.call_args.args[0], 3)
+            self.assertEqual(socket_timeouts, [3])
+        self.assertEqual(elapsed, 10)
+        self.assertEqual(api.install_attempts, 1)
+
+    def test_config_timeout_defaults_and_bounds(self):
+        cfg = json.loads(Path(__file__).with_name("config.example").read_text())
+        cfg["container_http_port"] = "8080/tcp"
+        for key in ("lock_file", "reports_dir", "artifact_dir", "bot_token_file", "headers_file", "redact_file"):
+            cfg[key] = str(self.root / key)
+        path = self.root / "config"
+        for key, default, minimum, maximum in (
+            ("startup_timeout_seconds", 120, 10, 300),
+            ("install_timeout_seconds", 120, 30, 300),
+            ("http_timeout_seconds", 8, 2, 30),
+        ):
+            with self.subTest(key=key):
+                cfg.pop(key, None)
+                path.write_text(json.dumps(cfg))
+                path.chmod(0o600)
+                self.assertEqual(controller.load_config(path)[key], default)
+                for value in (minimum, maximum, minimum - 1, maximum + 1, True, 12.5, None, "20"):
+                    path.write_text(json.dumps({**cfg, key: value}))
+                    if type(value) is int and minimum <= value <= maximum:
+                        self.assertEqual(controller.load_config(path)[key], value)
+                    else:
+                        with self.assertRaisesRegex(controller.Refused, "^invalid_configuration$"):
+                            controller.load_config(path)
+
+    def test_broker_imports_and_error_catalog(self):
+        for name in ("run_receipt", "Target", "RUN_ID", "receipt_hash", "SUITE_FILE",
+                     "INTERRUPT_SIGNALS", "interrupted", "locked", "read_attestation",
+                     "private_file", "TOKEN", "HEX", "Interrupted"):
+            self.assertTrue(hasattr(controller, name), name)
+        self.assertIsInstance(controller.ERROR_CODES, frozenset)
+        self.assertNotIn("plugin_upgrade_review_pending", controller.ERROR_CODES)
+        self.assertEqual(controller.PHASES, ("start", "ready", "install", "handshake", "before_restart",
+                                            "restart", "after_restart", "stop"))
+        tree = ast.parse(Path(controller.__file__).read_text())
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call) or not node.args:
+                continue
+            func = node.func
+            if isinstance(func, ast.Name) and func.id == "record_error" and isinstance(node.args[1], ast.Constant):
+                self.assertIn(node.args[1].value, controller.ERROR_CODES)
+            if not isinstance(node.args[0], ast.Constant):
+                continue
+            if (isinstance(func, ast.Name) and func.id == "Refused") or (
+                isinstance(func, ast.Attribute) and func.attr == "append"
+                and isinstance(func.value, ast.Subscript)
+                and isinstance(func.value.slice, ast.Constant) and func.value.slice.value == "errors"
+            ):
+                self.assertIn(node.args[0].value, controller.ERROR_CODES)
+        report, _ = self.startup_run()
+        self.assertEqual(report["schema_version"], 1)
+        self.assertEqual(report["label"], "SIMULATED")
+        for key in ("sha", "package_sha256", "sdk_commit"):
+            self.assertEqual(report[key], self.artifact[key])
+        self.assertEqual(report["receipt_sha256"], controller.receipt_hash(report))
+        self.assertGreater(report["memory"]["samples"], 0)
+        self.assertGreater(report["memory"]["max_bytes"], 0)
+        self.assertTrue(all({"id", "result", "proof_sha256"} <= case.keys() for case in report["scenarios"]))
 
     def fake_clock(self):
         sleeps = []
@@ -167,12 +604,22 @@ class ControllerTest(unittest.TestCase):
             (required, "absent", "failed"),
         ):
             with self.subTest(outcome=outcome, observations=observations, digest=digest):
-                report = {"sha": SHA, "scenarios": []}
+                report = {"sha": SHA, "scenarios": [], "kandev_version": TARGET_VERSION,
+                          "phase_reached": "before_restart", "failure_phase": None}
                 proof = {"observations": observations, "evidence_sha256": digest}
                 with patch.object(controller, "command", return_value=json.dumps(proof).encode()):
                     controller.check_phase(self.config, self.target, report, cases, "before_restart")
                 self.assertEqual(report["scenarios"][0]["result"], outcome)
-                self.assertEqual("kandev_version" in report, outcome == "passed")
+                self.assertEqual(report["kandev_version"], TARGET_VERSION)
+                self.assertEqual(report["failure_phase"], "before_restart" if outcome == "failed" else None)
+
+        report = {"sha": SHA, "scenarios": [], "kandev_version": "0.95.0",
+                  "phase_reached": "before_restart", "failure_phase": None}
+        proof = {"observations": required, "evidence_sha256": "e" * 64}
+        with patch.object(controller, "command", return_value=json.dumps(proof).encode()):
+            controller.check_phase(self.config, self.target, report, cases, "before_restart")
+        self.assertEqual(report["scenarios"][0]["result"], "failed")
+        self.assertEqual(report["kandev_version"], "0.95.0")
 
     def test_suite_map_and_restart_order(self):
         cases = json.loads(controller.SUITE_FILE.read_text())
@@ -187,7 +634,8 @@ class ControllerTest(unittest.TestCase):
         self.config["headers_file"] = headers
         with patch.object(controller, "Kandev") as api, \
                 patch.object(controller, "check_phase", wraps=controller.check_phase) as phases:
-            api.return_value.request.return_value = b"{}"
+            api.return_value.ready.return_value = ({"version": TARGET_VERSION, "observed": "ok_first"}, {})
+            api.return_value.install_attempts = 1
             run = controller.run(self.config, self.artifact, self.package, [TOKEN], label="SIMULATED")
         report = json.loads((self.config["reports_dir"] / run / "report.json").read_text())
         self.assertEqual([x.args[-1] for x in phases.call_args_list], ["before_restart", "after_restart"])
@@ -210,8 +658,8 @@ class ControllerTest(unittest.TestCase):
         probes = []
 
         def request(method, route, **_kwargs):
-            if (method, route) == ("GET", "/health"):
-                return b"{}"
+            if (method, route) == ("GET", "/ready"):
+                return READY
             if (method, route) == ("POST", "/api/plugins/install"):
                 return json.dumps({"plugin": plugin}).encode()
             if (method, route) == ("GET", controller.PLUGIN_ROUTE):
@@ -236,7 +684,7 @@ class ControllerTest(unittest.TestCase):
         sleeps = self.fake_clock()
         report, probes = self.run_with_bot_restart(connected_after_restart=True)
         self.assertEqual(probes, [False, True, True])
-        self.assertEqual(sleeps, [2])
+        self.assertEqual(sleeps, [1, 1, 2])
         self.assertEqual(report["errors"], [])
         cases = json.loads(controller.SUITE_FILE.read_text())
         self.assertEqual([case["id"] for case in report["scenarios"]], [
@@ -250,7 +698,7 @@ class ControllerTest(unittest.TestCase):
         sleeps = self.fake_clock()
         report, probes = self.run_with_bot_restart(connected_after_restart=False)
         self.assertEqual(probes, [False] + [True] * 30)
-        self.assertEqual(sleeps, [2] * 30)
+        self.assertEqual(sleeps, [1, 1] + [2] * 30)
         self.assertEqual(report["result"], "failed")
         self.assertEqual(report["errors"], ["test_bot_not_connected"])
         cases = json.loads(controller.SUITE_FILE.read_text())
@@ -288,8 +736,8 @@ class ControllerTest(unittest.TestCase):
         self.assertNotIsInstance(caught.exception, Exception)
 
     def request_for_interrupt_run(self, method, route, **_kwargs):
-        if (method, route) == ("GET", "/health"):
-            return b"{}"
+        if (method, route) == ("GET", "/ready"):
+            return READY
         plugin = {
             "id": controller.PLUGIN, "version": self.artifact["plugin_version"],
             "api_version": 1, "status": "active",
@@ -304,6 +752,8 @@ class ControllerTest(unittest.TestCase):
         return BOT_CONNECTED
 
     def run_interrupt_fixture(self, request=None):
+        if controller.time is time:
+            self.fake_clock()
         headers = self.root / "headers"
         headers.write_text("{}")
         headers.chmod(0o600)
@@ -408,7 +858,7 @@ class ControllerTest(unittest.TestCase):
         self.assertEqual(report["result"], "interrupted")
         self.assertEqual(report["errors"], ["interrupted"])
         self.assertEqual([case["id"] for case in report["scenarios"]], ["installation-et-handshake"])
-        self.assertEqual(sleeps, [])
+        self.assertEqual(sleeps, [1])
         self.assertIn("Résultat `interrupted`", (directory / "report.md").read_text())
         self.assertEqual(report["receipt_sha256"], controller.receipt_hash(report))
         log = (directory / "run.log").read_bytes()
@@ -456,6 +906,7 @@ class ControllerTest(unittest.TestCase):
         self.assertEqual(list(self.config["reports_dir"].iterdir()), [directory])
 
     def run_publication_cli(self, stage, signum=signal.SIGTERM, *, keep_mask=False):
+        self.fake_clock()
         headers = self.root / "headers"
         token = self.root / "token"
         redact = self.root / "redact"
