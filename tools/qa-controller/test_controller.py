@@ -191,20 +191,28 @@ class ControllerTest(unittest.TestCase):
         headers = self.root / "startup-headers"
         headers.write_text('{"Authorization":"fixture-auth"}')
         headers.chmod(0o600)
+        install_timeout = 0.5 if loopback else 0.1
         self.config.update(headers_file=headers, expected_kandev_version=TARGET_VERSION,
-                           startup_timeout_seconds=6, install_timeout_seconds=0.1)
-        self.fake_clock()
+                           startup_timeout_seconds=10 if loopback else 6,
+                           install_timeout_seconds=install_timeout)
         with ExitStack() as stack:
             if loopback:
                 class Handler(BaseHTTPRequestHandler):
+                    def read_body(self):
+                        length = int(self.headers["Content-Length"])
+                        body = self.rfile.read(length)
+                        if len(body) != length:
+                            raise AssertionError("incomplete multipart fixture")
+                        return body
+
                     def reply(self):
                         status, result = fixture.reply(
-                            self.command, self.path, self.headers,
-                            lambda: self.rfile.read(int(self.headers["Content-Length"])),
+                            self.command, self.path, self.headers, self.read_body,
                         )
                         if status is None:
                             if fixture.mode == "timeout":
-                                time.sleep(0.3)
+                                # Hold the connection open past the deadline after reading the upload.
+                                time.sleep(3 * install_timeout)
                             return
                         data = result if isinstance(result, bytes) else json.dumps(result).encode()
                         self.send_response(status)
@@ -230,6 +238,8 @@ class ControllerTest(unittest.TestCase):
                 stack.callback(server.shutdown)
                 self.record["HostConfig"]["PortBindings"]["8080/tcp"][0]["HostPort"] = str(server.server_port)
             else:
+                # The loopback cases share the real socket timer's clock.
+                self.fake_clock()
                 stack.enter_context(patch.object(http.client.HTTPConnection, "connect", autospec=True,
                                                  side_effect=fixture.connect))
             if stop_fails:
@@ -273,7 +283,8 @@ class ControllerTest(unittest.TestCase):
 
     def assert_install_failure(self, mode, result, errors, lookups, *, loopback=False):
         report, routes = self.startup_run(mode, loopback=loopback)
-        self.assertEqual(sum(route == INSTALL_ROUTE for _, _, route in routes), 1)
+        self.assertEqual([request for request in routes if request[2] == INSTALL_ROUTE],
+                         [(0, "POST", INSTALL_ROUTE)])
         self.assertEqual(sum(route == controller.PLUGIN_ROUTE for _, _, route in routes), lookups)
         self.assertEqual(report["scenarios"], [])
         self.assertEqual(report["errors"], errors)
