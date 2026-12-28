@@ -422,9 +422,13 @@ class Kandev:
             except (ValueError, RecursionError):
                 raise Refused("ready_contract_unverified") from None
             else:
+                if not isinstance(document, dict):
+                    raise Refused("ready_contract_unverified")
+                version = document.get("version")
                 if (
-                    not isinstance(document, dict) or document.get("service") != "kandev"
-                    or document.get("version") != self.expected_version
+                    document.get("service") != "kandev"
+                    or not isinstance(version, str)
+                    or version not in {self.expected_version, "v" + self.expected_version}
                     or document.get("status") != ("starting" if status == 503 else "ok")
                 ):
                     raise Refused("ready_contract_unverified")
@@ -442,7 +446,7 @@ class Kandev:
                         else:
                             if time.monotonic() < deadline:
                                 return {
-                                    "version": document["version"],
+                                    "version": self.expected_version,
                                     "observed": "starting_then_ok" if observed_starting else "ok_first",
                                 }, record
             remaining = deadline - time.monotonic()

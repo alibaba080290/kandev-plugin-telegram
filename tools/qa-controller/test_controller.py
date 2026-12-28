@@ -30,10 +30,11 @@ INSTALL_ROUTE = "/api/plugins/install"
 
 
 class StartupAPI:
-    def __init__(self, restarted, *, starting=2, mode="normal"):
+    def __init__(self, restarted, *, starting=2, mode="normal", ready_versions=(TARGET_VERSION, TARGET_VERSION)):
         self.restarted = restarted
         self.starting = starting
         self.mode = mode
+        self.ready_versions = ready_versions
         self.routes = []
         self.probes = [0, 0]
         self.installed = False
@@ -42,7 +43,7 @@ class StartupAPI:
         phase = int(self.restarted())
         self.routes.append((phase, method, route))
         starting = self.probes[phase] < self.starting if route == "/ready" else self.probes[phase] <= self.starting
-        version = "0.1.0" if phase and self.mode == "changed_version" else TARGET_VERSION
+        version = self.ready_versions[phase]
         ready = {"service": "kandev", "version": version, "status": "starting" if starting else "ok"}
         if route == "/health":
             return 200, {"status": "ok"}
@@ -185,9 +186,11 @@ class ControllerTest(unittest.TestCase):
     def commands(self):
         return [json.loads(line) for line in self.trace.read_text().splitlines()]
 
-    def startup_run(self, mode="normal", *, loopback=False, starting=2, stop_fails=False):
+    def startup_run(self, mode="normal", *, loopback=False, starting=2, stop_fails=False,
+                    ready_versions=(TARGET_VERSION, TARGET_VERSION)):
+        self.trace.write_text("")
         fixture = StartupAPI(lambda: any(call[:2] == ["container", "restart"] for call in self.commands()),
-                             mode=mode, starting=starting)
+                             mode=mode, starting=starting, ready_versions=ready_versions)
         headers = self.root / "startup-headers"
         headers.write_text('{"Authorization":"fixture-auth"}')
         headers.chmod(0o600)
@@ -239,7 +242,7 @@ class ControllerTest(unittest.TestCase):
                 self.record["HostConfig"]["PortBindings"]["8080/tcp"][0]["HostPort"] = str(server.server_port)
             else:
                 # The loopback cases share the real socket timer's clock.
-                self.fake_clock()
+                self.fake_clock(stack)
                 stack.enter_context(patch.object(http.client.HTTPConnection, "connect", autospec=True,
                                                  side_effect=fixture.connect))
             if stop_fails:
@@ -273,13 +276,46 @@ class ControllerTest(unittest.TestCase):
         self.assertEqual(report["result"], "incomplete")
         self.assertEqual(report["phase_reached"], "stop")
         self.assertIsNone(report["failure_phase"])
-        self.assertIn("redemarrage-et-handshake", {case["id"] for case in report["scenarios"]})
+        scenarios = {case["id"]: case["result"] for case in report["scenarios"]}
+        self.assertEqual(scenarios["redemarrage-et-handshake"], "passed")
 
     def test_startup_requires_stable_ready_and_authenticated_read_on_both_boots(self):
         self.assert_startup_and_restart(*self.startup_run())
 
     def test_loopback_startup_and_restart(self):
-        self.assert_startup_and_restart(*self.startup_run(loopback=True))
+        self.assert_startup_and_restart(*self.startup_run(
+            loopback=True, ready_versions=("v0.109.0", "v0.109.0"),
+        ))
+
+    def test_ready_normalizes_both_accepted_versions_in_report(self):
+        for version in ("0.109.0", "v0.109.0"):
+            with self.subTest(version=version):
+                report, _ = self.startup_run(starting=0, ready_versions=(version, version))
+                self.assertEqual(report["errors"], [])
+                self.assertEqual(report["ready_contract"], {"version": "0.109.0", "observed": "ok_first"})
+                self.assertEqual(report["kandev_version"], "0.109.0")
+
+    def test_ready_rejects_other_versions_before_install(self):
+        for version in (
+            "0.109.1", "v0.109.1", "V0.109.0", "0.109.0-rc1", "v0.109.0+build",
+            " v0.109.0", "vv0.109.0", "0.109", "", None, 0.109, [], {},
+        ):
+            with self.subTest(version=version):
+                report, routes = self.startup_run(starting=0, ready_versions=(version, TARGET_VERSION))
+                self.assertEqual(report["errors"], ["ready_contract_unverified"])
+                self.assertEqual(report["install_attempts"], 0)
+                self.assertFalse(any(route == INSTALL_ROUTE for _, _, route in routes))
+
+    def test_prefixed_ready_version_is_verified_after_starting(self):
+        report, _ = self.startup_run(starting=1, ready_versions=("v0.109.0", "v0.109.0"))
+        self.assertEqual(report["errors"], [])
+        self.assertEqual(report["ready_contract"], {"version": "0.109.0", "observed": "starting_then_ok"})
+        self.assertEqual(report["kandev_version"], "0.109.0")
+
+    def test_ready_version_can_change_representation_after_restart(self):
+        for before, after in (("0.109.0", "v0.109.0"), ("v0.109.0", "0.109.0")):
+            with self.subTest(before=before, after=after):
+                self.assert_startup_and_restart(*self.startup_run(ready_versions=(before, after)))
 
     def assert_install_failure(self, mode, result, errors, lookups, *, loopback=False):
         report, routes = self.startup_run(mode, loopback=loopback)
@@ -378,7 +414,7 @@ class ControllerTest(unittest.TestCase):
                 self.assertFalse(any(route in {"/health", INSTALL_ROUTE} for _, _, route in routes))
 
     def test_changed_version_after_restart_fails_without_reinstall(self):
-        report, routes = self.startup_run("changed_version", starting=0)
+        report, routes = self.startup_run(starting=0, ready_versions=(TARGET_VERSION, "v0.109.1"))
         self.assertEqual(report["errors"], ["ready_contract_unverified"])
         self.assertEqual(report["ready_contract"], {"version": TARGET_VERSION, "observed": "ok_first"})
         self.assertEqual(report["kandev_version"], TARGET_VERSION)
@@ -526,11 +562,14 @@ class ControllerTest(unittest.TestCase):
         self.assertGreater(report["memory"]["max_bytes"], 0)
         self.assertTrue(all({"id", "result", "proof_sha256"} <= case.keys() for case in report["scenarios"]))
 
-    def fake_clock(self):
+    def fake_clock(self, stack=None):
         sleeps = []
         patcher = patch.object(controller, "time")
-        clock = patcher.start()
-        self.addCleanup(patcher.stop)
+        if stack is None:
+            clock = patcher.start()
+            self.addCleanup(patcher.stop)
+        else:
+            clock = stack.enter_context(patcher)
         clock.monotonic.side_effect = lambda: sum(sleeps)
         clock.sleep.side_effect = sleeps.append
         return sleeps
