@@ -69,7 +69,8 @@ Le mainteneur a arrêté cette classification le 2026-12-29.
 
 ## TG-RECETTE · Première recette Telegram RÉELLE
 
-- **État** — Suspendu, travaux conservés, reprise sur décision du mainteneur.
+- **État** — Premier palier intégré dans `main` par la PR #7 (`0bed14e`), avec l’outillage et la [procédure de recette via Dev Tools](AGENTS.md#recette-réel-avec-dev-tools-07).
+- **Suite des travaux** — La poursuite de la recette automatisée, dont la production des premiers reçus `REAL` et TG-RECETTE-AUTO, est suspendue. Les travaux sont conservés et reprendront sur décision du mainteneur.
 - **Objectif** — Produire les premiers reçus `REAL` sur le SHA relu via les opérations de recette de Kandev Dev Tools 0.7. Le mainteneur effectue les gestes utilisateur prévus par la [matrice](docs/QA-MATRICE.md), et le pilote consigne leurs résultats.
 - **Dépendances** — TG-QA intégré, contrôleur admis, instance TEST isolée et bot dédié.
 - **Réserves** — Voir la [classification du mainteneur](#réserves).
@@ -124,7 +125,7 @@ Retiré par décision du mainteneur (2026-12-23), aucune dépendance de reconnai
 
 - **R2-RES** — L'isolation des anciennes clés d'état reste à démontrer en réel. Le mainteneur accepte ce risque résiduel depuis le retrait du droit d'écriture sur les tâches.
 - **REC-SIM** — Cas couverts uniquement par le banc simulé : rafale, troncature, expiration réelle, repli du lien, décompte partiel et URL absente.
-- **REL-1** — Créer l'étiquette et la release `v0.4.0` via [`release.yml`](.github/workflows/release.yml), sur décision du mainteneur.
+- **REL-1** — Reporté par le mainteneur le 2026-12-29. Aucune étiquette ni release `v0.4.0` pour le moment. La publication via [`release.yml`](.github/workflows/release.yml) reste soumise à sa décision.
 - **OBS-1** — Au-delà de 100 entrées, une demande terminée peut être évincée avant sept jours.
 - **OBS-2** — Le verrou reste détenu pendant l'envoi Telegram, jusqu'à 20 secondes.
 - **OBS-4** — Après `receipt_not_saved`, la réponse doit utiliser le code.
