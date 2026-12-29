@@ -2,7 +2,7 @@
 # Makefile BIN and the id passed to window.registerKandevPlugin in ui/bundle.js.
 id: "kandev-plugin-telegram"
 api_version: 1
-version: "0.4.0"
+version: "0.5.0"
 display_name: "Telegram"
 description: "Consultez les tâches Kandev dans Telegram et recevez des alertes configurables. Les agents peuvent envoyer un message et recueillir des avis consultatifs."
 author: "scottof"
@@ -30,6 +30,7 @@ capabilities:
   events: ["task.state_changed", "task.created", "task.updated", "task.moved", "session.pending_action_changed"]
   state: true
   api_read: ["workspaces", "workflows", "repositories", "tasks", "interactions"]
+  api_write: ["messages"]
 
 # Called only by the settings card through host.api.fetch. Manifest actions
 # need a workspace, task or repository scope, which the settings page lacks.
@@ -105,6 +106,10 @@ agent_tools:
           uniqueItems: true
           items: { type: string, minLength: 1, maxLength: 40 }
         allow_free_text: { type: boolean, default: false }
+        wake_on_answer:
+          type: boolean
+          default: false
+          description: "Notify the requesting session after the first valid answer if the maintainer enabled feedback wake."
         recipient:
           type: integer
           minimum: 1
@@ -242,6 +247,10 @@ config_schema:
     alert_column_moves:
       type: boolean
       title: "Alerter quand une tâche change de colonne"
+      default: false
+    feedback_wake:
+      type: boolean
+      title: "Autoriser le réveil de l’agent après un avis consultatif"
       default: false
     quiet_hours:
       type: string

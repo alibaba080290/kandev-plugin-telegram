@@ -11,12 +11,12 @@ Sur un environnement de compilation autorisé, `make verify-package-host` constr
 1. Créez un bot dédié avec `/newbot` dans Telegram via [BotFather](https://t.me/BotFather). Conservez le jeton dans le champ secret **Jeton du bot**.
 2. Renseignez **Utilisateurs Telegram autorisés** avec les identifiants numériques séparés par des virgules. Une liste vide désactive les réponses et les envois.
 3. Pour activer les liens, renseignez **URL Kandev** avec une adresse HTTP ou HTTPS accessible depuis le téléphone. Le bot peut fonctionner avec ce champ vide.
-4. Si Kandev demande d’approuver les capacités du plugin, vérifiez l’autorisation en lecture pour les tâches et les interactions.
+4. Si Kandev demande d’approuver les capacités du plugin, vérifiez la lecture des tâches et des interactions ainsi que le droit `api_write: messages` utilisé pour le réveil facultatif à partir de la version 0.5.0.
 5. Dans le chat privé du bot, envoyez `/start`. Dans les réglages, vérifiez l’état **Connecté**, puis choisissez **Envoyer un message de test**.
 
 Utilisez un seul poller par bot. Pour la recette, le mainteneur prépare une instance Kandev et un bot de test distincts de la production. Vérifiez la compatibilité avec la version de Kandev installée sur cet environnement avant tout déploiement. [Recette de test](docs/SMOKE.md)
 
-À la mise à niveau, les paramètres historiques `triage_agent_profile` et `start_agent` peuvent rester enregistrés. Le plugin les ignore. Kandev peut demander une nouvelle approbation des droits à l’installation du manifeste réduit.
+À la mise à niveau, les paramètres historiques `triage_agent_profile` et `start_agent` peuvent rester enregistrés. Le plugin les ignore. Kandev peut demander au mainteneur de réapprouver les droits après la mise à niveau.
 
 ## Commandes et boutons
 
@@ -41,7 +41,7 @@ Un ancien bouton Done reçoit un refus explicite. L’ancienne commande `/new` d
 2. Dans Kandev, ouvrez la tâche pilote ou la tâche concernée. Écrivez un message dans sa session ou relancez-la si nécessaire.
 3. Traitez les questions, les approbations et les autorisations officielles dans Kandev.
 
-Telegram consulte les tâches et les interactions en lecture seule. La commande `/projet` indique si une source est indisponible ou si un décompte est partiel. Le contrat du SDK documente les droits requis pour un éventuel réveil natif. [Audit du SDK](docs/AUDIT-P0.md#données-de-tâche-et-réveil)
+Telegram consulte les tâches et les interactions en lecture seule. La commande `/projet` indique si une source est indisponible ou si un décompte est partiel.
 
 ## Alertes et limites
 
@@ -64,7 +64,7 @@ Dans une tâche Kanban ou Office, l’agent peut demander un avis en chat Telegr
 
 | Outil | Utilisation |
 | --- | --- |
-| `request_project_feedback` | Fournissez `question`, une `idempotency_key` stable, et 2 à 6 `options` distinctes et/ou `allow_free_text: true`. La question accepte jusqu’à 1000 caractères et chaque option jusqu’à 40. Omettez `recipient` pour contacter tous les utilisateurs autorisés. `expires_in_hours` va de 1 à 168 et vaut 72 par défaut. Conservez le `request_id` retourné. |
+| `request_project_feedback` | Fournissez `question`, une `idempotency_key` stable, et 2 à 6 `options` distinctes et/ou `allow_free_text: true`. La question accepte jusqu’à 1000 caractères et chaque option jusqu’à 40. Omettez `recipient` pour contacter tous les utilisateurs autorisés. `expires_in_hours` va de 1 à 168 et vaut 72 par défaut. Utilisez `wake_on_answer: true` pour demander un réveil à la première réponse. Conservez le `request_id` retourné. |
 | `read_project_feedback` | Utilisez `request_id` dans la tâche et l’espace d’origine. La lecture retourne immédiatement l’état `pending`, `answered`, `expired`, `acknowledged` ou `failed`. Le résultat identifie explicitement la réponse comme un contenu utilisateur non fiable. Le texte est délimité et fourni en clair. |
 | `ack_project_feedback` | Utilisez le même `request_id` après lecture de l’avis pour confirmer sa prise en compte au répondant. L’état devient `acknowledged` et le résultat indique séparément la livraison de l’accusé. Un appel répété ne renvoie pas d’accusé. |
 
@@ -75,6 +75,14 @@ La clé d’idempotence lie l’espace de travail, la tâche, le destinataire et
 Les demandes restent disponibles après un redémarrage. Le plugin accepte jusqu’à 5 demandes ouvertes par tâche, 20 par espace et 100 demandes au total. Il conserve les réponses et les demandes closes pendant 7 jours après la réponse, l’acquittement, l’expiration ou l’échec. La purge se fait par lots de 20 au plus lors des appels et des réponses valides. À saturation, la plus ancienne demande close ou déjà répondue peut être purgée pour libérer une place. La purge retire aussi la réservation d’idempotence. Une clé réutilisée après purge crée une nouvelle demande.
 
 Telegram peut livrer le texte seul s’il refuse les boutons. Dans ce cas, le destinataire peut répondre par texte quand cette option est activée. Si le poller s’arrête après avoir enregistré sa position et avant d’enregistrer l’avis, le destinataire peut répondre de nouveau. La règle du premier avis s’applique si la réponse a déjà été sauvegardée.
+
+### Réveil facultatif de la session demandeuse
+
+Le mainteneur peut activer **Autoriser le réveil de l’agent après un avis consultatif** (`feedback_wake`) dans les réglages Telegram. L’agent choisit ensuite `wake_on_answer: true` pour chaque avis concerné. Les deux options valent `false` par défaut. Les avis plus anciens restent accessibles par relecture manuelle.
+
+À la première réponse valide, le plugin vérifie que la tâche d’origine est active dans le même espace. Il adresse à la seule session demandeuse un message fixe contenant le `request_id` et l’invitation à appeler `read_project_feedback`. Le rappel ne contient aucune donnée du répondant. L’avis reste non fiable et ne vaut jamais autorisation de fusion, de publication ou de déploiement.
+
+Le plugin effectue au plus un envoi par avis, même après redémarrage. Si Kandev met le rappel en file d’attente, il le livre au prochain tour de la session en cours. Si l’envoi échoue ou reste incertain, l’agent peut relire l’avis manuellement. [Contrat du SDK](docs/AUDIT-P0.md#données-de-tâche-et-réveil) · [Recette TG-REPRISE](docs/SMOKE.md#réveil-tg-reprise)
 
 ## Dépannage
 

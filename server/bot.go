@@ -40,6 +40,8 @@ type bot struct {
 	notifyMu sync.Mutex
 	// feedbackMu serialises changes to feedback records, indexes, and reservations.
 	feedbackMu sync.Mutex
+	// feedbackWakes tracks wake sends started by the poller.
+	feedbackWakes sync.WaitGroup
 	// stepsMu serialises read-modify-write of the last-seen column log.
 	stepsMu sync.Mutex
 	// mutedMu serialises read-modify-write of the muted task list.
@@ -64,8 +66,9 @@ func newBot(host pluginsdk.Host, tg telegramClient, cfg config, clk clock, botUs
 	}
 }
 
-// run blocks until ctx ends and both loops have stopped.
+// run blocks until both loops and their wake sends have stopped.
 func (b *bot) run(ctx context.Context) {
+	b.recoverFeedbackWakes(ctx)
 	b.writeStatus(ctx)
 	b.registerCommands(ctx)
 	b.reportInterrupted(ctx)
@@ -80,6 +83,7 @@ func (b *bot) run(ctx context.Context) {
 		b.alertLoop(ctx)
 	}()
 	wg.Wait()
+	b.feedbackWakes.Wait()
 }
 
 // updateStatus applies change and persists the status only when it differs,

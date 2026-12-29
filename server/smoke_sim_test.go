@@ -260,6 +260,26 @@ func TestSmokeSim_B01_B02_B04_B05_AvisConsultatif(t *testing.T) {
 	require.Equal(t, "acknowledged", callFeedback(t, p, readFeedbackTool, input).StructuredContent["state"])
 }
 
+func TestSmokeSim_FeedbackWakeOnce(t *testing.T) {
+	s := newSmokeSim(t)
+	s.bot.cfg.FeedbackWake = true
+	var calls []feedbackWakeCall
+	s.host.sendMessage = func(_ context.Context, taskID, sessionID, text string) (*pluginsdk.MessageDispatch, error) {
+		calls = append(calls, feedbackWakeCall{taskID, sessionID, text})
+		return &pluginsdk.MessageDispatch{SessionID: sessionID, Status: "sent"}, nil
+	}
+	id, _ := requestWakeFeedback(t, s.bot, true, "sess-1")
+	msg := s.lastMessage()
+	first, second := msg.ReplyMarkup.InlineKeyboard[1][0], msg.ReplyMarkup.InlineKeyboard[2][0]
+	require.Equal(t, "Avis enregistré (consultatif).", s.press(1, &msg, 42, first.CallbackData))
+	require.Contains(t, s.press(2, &msg, 42, second.CallbackData), "déjà été enregistrée")
+	s.bot.feedbackWakes.Wait()
+	require.Equal(t, []feedbackWakeCall{{"task-1", "sess-1", expectedFeedbackWakeMessage(id)}}, calls)
+	read := callFeedback(t, feedbackPlugin(s.bot), readFeedbackTool, map[string]any{"request_id": id}).StructuredContent
+	require.Equal(t, "answered", read["state"])
+	require.Equal(t, "Premier", read["answer"].(map[string]any)["option_label"])
+}
+
 func TestSmokeSim_B03_B06_B07_ExpirationEtReponsesLibres(t *testing.T) {
 	s := newSmokeSim(t)
 	p := feedbackPlugin(s.bot)

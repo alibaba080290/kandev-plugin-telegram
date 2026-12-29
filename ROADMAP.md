@@ -85,11 +85,11 @@ Le mainteneur a arrêté cette classification le 2026-12-29.
 
 ## TG-REPRISE · Reprise après un avis consultatif
 
-- **État** — Prochain lot, en préparation pour la version 0.5.0. Le mainteneur a validé sa planification après l'intégration de la mise à jour documentaire 0.4.0 et le droit `api_write: messages` pour ce périmètre.
+- **État** — En cours pour la version 0.5.0. Le mainteneur a autorisé le droit `api_write: messages` pour ce périmètre après l’intégration de la mise à jour documentaire 0.4.0.
 - **Objectif** — Réveiller automatiquement l'agent demandeur après une réponse Telegram à un avis consultatif.
 - **Moyen** — Utiliser exclusivement le SDK natif et le droit `api_write: messages` pour envoyer un message fixe, sans le texte de l'utilisateur, à la seule session à l'origine de l'avis.
 - **Conditions** — Activation volontaire, désactivée par défaut. Un seul réveil par avis, y compris après redémarrage. Exclure les tâches terminées ou archivées. Garder les tâches en lecture seule. Une réponse consultative n'autorise jamais une fusion, une publication ni un déploiement. Toute nouvelle capacité exige l'accord explicite du mainteneur.
-- **Contrôle** — Tester sur Kandev TEST avant la production.
+- **Contrôle** — Vérifier la CI `base-floor` sur le SHA de la PR et exécuter la [recette TG-REPRISE](docs/SMOKE.md#réveil-tg-reprise) sur Kandev TEST avant la production.
 
 ## Phases ultérieures
 
