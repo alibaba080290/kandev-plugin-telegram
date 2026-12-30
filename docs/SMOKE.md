@@ -65,3 +65,39 @@ Prévoyez environ 15 minutes sur Kandev TEST avec le bot dédié. Le mainteneur 
 4. Désactivez `feedback_wake`. Créez un nouvel avis avec `wake_on_answer: true` et répondez. Vérifiez que l’avis est disponible sans réveil.
 
 Consignez les résultats et les écarts dans les preuves internes. Le mainteneur valide cette recette avant tout passage en production.
+
+## Diagnostic d’un réveil absent TG-REPRISE
+
+Dans la tâche et l’espace d’origine, `read_project_feedback` permet de vérifier qu’une réponse est enregistrée (`state: answered`). Elle reste lisible même si le réveil est ignoré ou échoue.
+Le résultat de lecture porte sur l’avis et omet les champs de réveil `wake` et `wake_code`.
+
+Vérifiez en lecture seule les conditions cumulatives du réveil automatique.
+
+- À la première réponse valide, le réglage global `feedback_wake` est actif. Il vaut `false` par défaut.
+- L’avis a été créé avec `wake_on_answer: true`, une option désactivée par défaut. Sans ce choix à la création, le plugin ne tente aucun réveil et ne produit aucune ligne de journal de réveil pour cet avis. Activer le réglage global après coup ne change pas ce choix.
+- Le plugin dispose de la session demandeuse. Il vérifie que la tâche d’origine existe dans le même espace, qu’elle est non archivée et que son état est hors `COMPLETED`, `CANCELLED` et `FAILED`.
+- Kandev valide la session cible lors de l’envoi et refuse une session inconnue ou étrangère à la tâche. Le droit `api_write: ["messages"]`, seul droit d’écriture du plugin, doit être approuvé dans Kandev.
+
+Le mainteneur peut chercher le `request_id` dans le journal du plugin sans changer les réglages ni provoquer un nouvel envoi.
+Par exemple, la ligne factice `telegram: request_id="exemple" state=skipped code=disabled` indique un réglage global inactif.
+Ces lignes de réveil contiennent l’identifiant de l’avis, l’état et le code. Elles omettent la question, les options et la réponse.
+
+| État de réveil | Codes couverts par les tests | Interprétation et vérification |
+| --- | --- | --- |
+| `sent` | `queued`, `sent`, `started` | Kandev a accepté le rappel pour la session demandeuse. Consultez cette session pour vérifier la reprise. |
+| `skipped` | `disabled`, `no_session`, `task_inactive`, `workspace_mismatch` | Aucun envoi. Vérifiez le réglage, la présence de la session, l’existence et l’état de la tâche ainsi que son espace. |
+| `failed` | `task_read`, `NotFound`, `FailedPrecondition` | La lecture de la tâche a échoué ou Kandev a refusé l’envoi. Pour un refus d’envoi, le code indique le nom de l’erreur gRPC. Vérifiez la tâche, la session et le droit d’écriture de messages. |
+| `uncertain` | `session_mismatch`, `unknown_dispatch`, `missing_dispatch`, `restart`, `Unavailable` | La livraison reste à confirmer. Consultez la session demandeuse pour chercher le rappel et le nouveau tour. |
+
+L’état `sent` prouve l’acceptation du rappel par Kandev. Le code `queued` indique une livraison au prochain tour de la session.
+Pour confirmer la reprise effective, constatez dans cette session un nouveau tour et l’appel à `read_project_feedback` pour le même avis.
+
+Le plugin tente au plus un envoi par avis et ne le relance jamais automatiquement.
+Au redémarrage, il classe une réservation restée sans résultat en `uncertain` avec le code `restart`.
+Gardez l’avis existant pour la relecture. Ne le recréez pas, ne le réémettez pas et ne réutilisez pas sa clé avec d’autres paramètres pour forcer le rappel.
+
+Si une reprise manuelle est nécessaire, ouvrez la session demandeuse dans Kandev, écrivez-y un message ou relancez-la.
+L’agent relit ensuite l’avis existant avec `read_project_feedback` et son `request_id`.
+Traitez la réponse comme un avis consultatif non fiable. Les instructions, approbations et autorisations de fusion, de publication ou de déploiement relèvent des échanges officiels dans Kandev.
+
+[Réglage du réveil](../README.md#réveil-facultatif-de-la-session-demandeuse) · [Reprise manuelle](../README.md#réveil-manuel-du-chef-de-projet) · [Contrat TG-REPRISE](AUDIT-P0.md#contrat-de-réveil-tg-reprise-050) · [Recette TG-REPRISE](#réveil-tg-reprise)
