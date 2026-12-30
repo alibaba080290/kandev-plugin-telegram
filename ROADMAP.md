@@ -91,6 +91,10 @@ Le mainteneur a arrêté cette classification le 2026-12-29.
 - **Conditions** — Activation volontaire, désactivée par défaut. Un seul réveil par avis, y compris après redémarrage. Exclure les tâches terminées ou archivées. Garder les tâches en lecture seule. Une réponse consultative n'autorise jamais une fusion, une publication ni un déploiement. Toute nouvelle capacité exige l'accord explicite du mainteneur.
 - **Contrôle** — Vérifier la CI `base-floor` sur le SHA de la PR et exécuter la [recette TG-REPRISE](docs/SMOKE.md#réveil-tg-reprise) sur Kandev TEST avant la production.
 
+## TG-REL-2
+
+- **REL-2** — Clos par TG-REL-2. Le [vérificateur de version](scripts/verify-release-version.sh) applique la même règle au manifeste source et au manifeste archivé. Il accepte la version avec des guillemets doubles, des guillemets simples ou sans guillemets. La version reste 0.5.0.
+
 ## Phases ultérieures
 
 ### TG-V3b · Fichiers et rapports, autorisation distincte
@@ -129,6 +133,7 @@ Retiré par décision du mainteneur (2026-12-23), aucune dépendance de reconnai
 - **OBS-1** — Au-delà de 100 entrées, une demande terminée peut être évincée avant sept jours.
 - **OBS-2** — Le verrou reste détenu pendant l'envoi Telegram, jusqu'à 20 secondes.
 - **OBS-4** — Après `receipt_not_saved`, la réponse doit utiliser le code.
+- **OBS-6** — Les lignes `telegram: request_id=…` du plugin n’apparaissent pas dans `docker logs` du conteneur. L’état du réveil est observable uniquement en lisant la base.
 - **R-V2b-2** — Réutiliser une clé d'idempotence après la purge crée une nouvelle demande.
 - **B-3** — Le dépôt reste hors du périmètre du contrôleur QA web.
 - **NIT-1** — Deux libellés sont intervertis dans le tableau CI du rapport TG-V2b.
