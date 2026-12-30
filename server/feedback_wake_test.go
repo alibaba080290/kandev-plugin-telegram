@@ -150,6 +150,9 @@ func TestFeedbackWakeUsesOnlyFixedMessageAndNeverRetries(t *testing.T) {
 		{name: "uncertain", state: "uncertain", code: "Unavailable", err: status.Error(codes.Unavailable, answer)},
 		{name: "foreign session", state: "failed", code: "NotFound", err: status.Error(codes.NotFound, answer)},
 		{name: "precondition", state: "failed", code: "FailedPrecondition", err: status.Error(codes.FailedPrecondition, answer)},
+		{name: "permission denied", state: "failed", code: "PermissionDenied", err: status.Error(codes.PermissionDenied, answer)},
+		{name: "invalid argument", state: "failed", code: "InvalidArgument", err: status.Error(codes.InvalidArgument, answer)},
+		{name: "deadline exceeded", state: "uncertain", code: "DeadlineExceeded", err: status.Error(codes.DeadlineExceeded, answer)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b, host, tg, clk := newFeedbackBot()
