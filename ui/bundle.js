@@ -60,6 +60,18 @@ function detailRows(h, data) {
   const line = (text) => h("p", { className: "text-sm text-muted-foreground" }, text);
   if (data.username) rows.push(line(`Bot : @${data.username}`));
   if (typeof data.allowed_users === "number") rows.push(line(`Utilisateurs autorisés : ${data.allowed_users}`));
+  if (data.alerts) {
+    const alerts = data.alerts;
+    const enabled = [
+      alerts.interactions && "demandes officielles",
+      alerts.completed && "fins de tâche",
+      alerts.failed && "échecs de démarrage",
+      alerts.review && "revues",
+      alerts.column_moves && "changements de colonne",
+      alerts.human_steps && `interventions humaines (${alerts.human_step_names.join(", ")})`,
+    ].filter(Boolean);
+    rows.push(line(`Alertes actives : ${enabled.join(", ") || "aucune"}`));
+  }
   if (data.configured) rows.push(line(`Dernière mise à jour : ${formatTime(data.last_update_at)}`));
   if (data.missing && data.missing.length > 0) {
     const names = data.missing.map((key) => SETTING_LABELS[key] || key).join(", ");

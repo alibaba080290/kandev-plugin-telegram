@@ -27,7 +27,7 @@ Utilisez un seul poller par bot. Pour la recette, le mainteneur prépare une ins
 | `/task <mots>` | Cherche les titres contenant tous les mots. Affiche une fiche si la tâche est unique, ou jusqu’à dix résultats. |
 | `/mute <mots>` | Met en sourdine les alertes d’une tâche lorsque son titre correspond seul. |
 | `/unmute` | Liste les tâches en sourdine. Ajoutez des mots du titre pour rétablir les alertes correspondantes, ou `all` pour toutes. |
-| `/aide`, `/help`, `/start` | Affiche les commandes actives et le parcours de réveil manuel. |
+| `/aide`, `/help`, `/start` | Affiche les commandes actives, les alertes d’intervention et le parcours de réveil manuel. |
 
 Une fiche présente le titre, l’espace, le workflow, la colonne, l’état, les dates exposées, la tâche parente et le nombre d’interactions en attente si le SDK autorise leur lecture. Les plans et feuilles de route sont consultables dans Kandev. Les dates suivent le **Fuseau des fiches et des heures calmes**. La valeur par défaut est `Europe/Amsterdam`. Pour une fiche, un fuseau invalide revient à UTC. Une configuration d’heures calmes active exige un fuseau valide.
 
@@ -47,6 +47,11 @@ Telegram consulte les tâches et les interactions en lecture seule. La commande 
 
 - Le plugin relit les demandes d’autorisation et les questions en attente toutes les 15 secondes et après les événements Kandev pertinents. L’état persistant évite de répéter les alertes déjà traitées.
 - Les réglages permettent d’alerter sur la fin d’une tâche, un échec au démarrage, l’entrée en revue ou un changement de colonne. Les alertes de revue et de colonne sont désactivées par défaut. Les alertes de tâche dépendent des événements livrés par Kandev.
+- `alert_human_steps` est actif par défaut. Une entrée dans une colonne d’intervention déclenche une alerte avec la colonne, l’action attendue et le lien de la tâche si l’URL Kandev est configurée. Le réglage est indépendant de `alert_column_moves`.
+- `human_steps` contient des noms de colonnes séparés par des virgules. La liste par défaut est « Validation humaine, Validation de fusion, Validation produit, Bloqué ». Une liste vide rétablit ces noms. La comparaison ignore la casse et les espaces et conserve les accents. En cas de renommage, reportez le nouveau nom dans ce réglage. Une entrée en Bloqué alerte aussi lorsqu’un incident d’infrastructure exige une intervention.
+- Une première observation sans colonne précédente connue et les événements qui laissent la tâche dans la même colonne restent silencieux. Une sortie suivie d’une nouvelle entrée déclenche une nouvelle alerte. Le suivi conserve les 500 dernières tâches observées.
+- Une alerte d’intervention remplace l’alerte de mouvement et peut remplacer une alerte de revue encore en file et réglée pour aucun destinataire. Une alerte de revue déjà envoyée, ou dont l’envoi a commencé avant l’événement de colonne, peut précéder l’alerte d’intervention.
+- La carte de réglages affiche **Alertes actives**. Pour le parcours d’intervention prévu, vérifiez que les demandes officielles, les revues et les interventions humaines figurent dans la liste et que les changements de colonne en sont absents. Répondez aux permissions et questions officielles dans Kandev. [Recette des alertes d’intervention](docs/SMOKE.md#alertes-dintervention-tg-alert-human)
 - Les **Heures calmes** diffèrent les envois jusqu’à la fin du créneau indiqué, par exemple `22:00-07:00`. **Limiter les alertes à ces workflows** filtre les alertes par nom. Le filtre concerne les alertes. `/projet`, `/status` et `/task` restent globaux.
 - Une rafale d’alertes est regroupée en un message. La file stocke jusqu’à 50 alertes de tâche. En cas de saturation, les alertes les plus anciennes sont écartées. Le bot respecte `retry_after` en cas de réponse Telegram 429 et conserve le suivi par destinataire.
 - Le texte est envoyé sans mode de formatage et plafonné à 4096 unités UTF-16. Les messages raccourcis portent une mention explicite et gardent le lien final lorsqu’il tient dans la limite. Les données de bouton sont limitées à 64 octets.
@@ -57,6 +62,8 @@ Telegram consulte les tâches et les interactions en lecture seule. La commande 
 Kandev expose `notify_user` aux agents dans les tâches Kanban et Office. Utilisez `message` pour le texte brut de 1 à 3500 caractères, `idempotency_key` comme clé stable de 1 à 128 caractères par événement et, facultativement, `recipient` pour cibler un utilisateur autorisé. Une clé commence par une lettre ou un chiffre et accepte ensuite aussi `.`, `_`, `:`, `/` et `-`. Kandev fournit la tâche et l’espace de travail depuis le contexte de l’appel. Le bot ajoute à la notification la ligne de tâche et son lien si disponible.
 
 La clé est rattachée à l’espace, au destinataire et à `idempotency_key`. Réutiliser la clé renvoie le résultat enregistré sans réexpédier le message. Une réservation sans résultat peut correspondre à un envoi accepté. Pour un résultat `uncertain`, vérifiez la réception avant toute nouvelle tentative et gardez la même clé. Pendant l’attente imposée par Telegram, l’outil indique `retry_after_seconds` sans réserver la clé. Les actions de mise en sourdine concernent les alertes et laissent arriver ces notifications explicites.
+
+L’autorisation locale de publication attendue par Dev Tools n’est pas observable depuis le SDK du plugin. Lorsque l’appel `github_publish` retourne `approval_state=pending`, l’agent du workflow de publication utilise `notify_user` avec le motif, l’action attendue et la clé stable `publication-approval:<identifiant de demande>`. Par exemple, `publication-approval:demande-exemple`. Gardez la même clé pour la même demande.
 
 ## Avis consultatifs sur le projet
 

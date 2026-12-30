@@ -3,13 +3,15 @@ package main
 import (
 	"context"
 	"log"
+	"strconv"
 )
 
 const (
 	eventTaskCreated = "task.created"
 	eventTaskUpdated = "task.updated"
 
-	stateKeyTaskSteps = "task_steps"
+	stateKeyTaskSteps      = "task_steps"
+	humanAlertMarkerPrefix = "human:"
 	// taskStepsCap bounds the last-seen column log kept in Host state.
 	taskStepsCap = 500
 )
@@ -29,7 +31,9 @@ type stepChange struct {
 	Ephemeral  bool
 	knownTask  bool
 	Transition string
-	UpdatedAt  string
+	// The SDK transports the host's numeric transition id as a protobuf number.
+	TransitionID int64
+	UpdatedAt    string
 }
 
 // stepChangeFromEvent reads a task event payload. ok is false for events that
@@ -37,6 +41,9 @@ type stepChange struct {
 func stepChangeFromEvent(eventType string, payload map[string]any) (stepChange, bool) {
 	str := func(key string) string { v, _ := payload[key].(string); return v }
 	c := stepChange{TaskID: str("task_id"), Transition: str("step_transition_id"), UpdatedAt: str("updated_at")}
+	if id, ok := payload["step_transition_id"].(float64); ok {
+		c.TransitionID = int64(id)
+	}
 	switch eventType {
 	case eventTaskMoved:
 		c.StepID, c.WorkflowID = str("to_step_id"), str("to_workflow_id")
@@ -55,7 +62,7 @@ func stepChangeFromEvent(eventType string, payload map[string]any) (stepChange, 
 	return c, c.TaskID != "" && c.StepID != ""
 }
 
-// columnAlertFromEvent turns task events into opt-in column alerts. kandev
+// columnAlertFromEvent tracks columns for move and intervention alerts. kandev
 // publishes task.moved for board and API moves but only task.updated for
 // the moves its workflows make, for example to Review after an agent turn.
 // So the plugin keeps each task's last seen column and alerts when a later
@@ -63,7 +70,7 @@ func stepChangeFromEvent(eventType string, payload map[string]any) (stepChange, 
 // then finds the column already recorded. A task first seen through
 // task.updated is only recorded: its earlier column is unknown.
 func (b *bot) columnAlertFromEvent(ctx context.Context, eventType string, payload map[string]any) (alert, bool, error) {
-	if !b.cfg.AlertColumnMoves {
+	if !b.cfg.AlertColumnMoves && !b.cfg.AlertHumanSteps {
 		return alert{}, false, nil
 	}
 	c, ok := stepChangeFromEvent(eventType, payload)
@@ -77,7 +84,11 @@ func (b *bot) columnAlertFromEvent(ctx context.Context, eventType string, payloa
 	if err != nil {
 		return alert{}, false, err
 	}
-	previous := steps.get(c.TaskID)
+	entry := steps.entry(c.TaskID)
+	if b.cfg.AlertHumanSteps && c.TransitionID > 0 && c.TransitionID < entry.TransitionID {
+		return alert{}, false, nil
+	}
+	previous := entry.StepID
 	if previous == "" {
 		previous = c.FromStepID
 	}
@@ -86,77 +97,138 @@ func (b *bot) columnAlertFromEvent(ctx context.Context, eventType string, payloa
 	}
 
 	var a alert
-	queue := previous != "" && eventType != eventTaskCreated
-	if queue {
-		a, queue, err = b.columnAlert(ctx, c, previous)
+	var marker string
+	if previous != "" && eventType != eventTaskCreated {
+		a, marker, err = b.columnAlert(ctx, c, previous)
 		if err != nil {
 			return alert{}, false, err
 		}
 	}
 	// Queue before recording the column: if the record write fails, the
 	// redelivered event is deduped by the alert marker instead of lost.
-	if queue {
-		if _, queued, err := b.queueTaskAlert(ctx, a, columnMarker(previous, c)); err != nil {
+	var queued bool
+	if marker != "" {
+		if _, queued, err = b.queueTaskAlert(ctx, a, marker); err != nil {
 			return alert{}, false, err
-		} else if !queued {
-			queue = false
 		}
 	}
-	if err := b.store.setTaskSteps(ctx, steps.set(c.TaskID, c.StepID)); err != nil {
+	steps = steps.set(c.TaskID, c.StepID)
+	steps[len(steps)-1].WorkflowID = c.WorkflowID
+	steps[len(steps)-1].TransitionID = c.TransitionID
+	if err := b.store.setTaskSteps(ctx, steps); err != nil {
 		return alert{}, false, err
 	}
-	return a, queue, nil
+	return a, queued, nil
 }
 
-// columnAlert builds the alert, or reports false when the move is left to
-// another alert: a move that completed the task is the Finished alert's.
-func (b *bot) columnAlert(ctx context.Context, c stepChange, previous string) (alert, bool, error) {
+// reviewInHumanStep is called with stepsMu held so reading the column and
+// queuing a review cannot race with an intervention event.
+func (b *bot) reviewInHumanStep(ctx context.Context, taskID, workflowID string, payload map[string]any) bool {
+	steps, err := b.store.taskSteps(ctx)
+	if err != nil {
+		return false
+	}
+	entry := steps.entry(taskID)
+	stepID := entry.StepID
+	if entry.WorkflowID != "" {
+		workflowID = entry.WorkflowID
+	}
+	if stepID == "" {
+		stepID, _ = payload["workflow_step_id"].(string)
+	}
+	if stepID == "" || workflowID == "" {
+		task, err := b.host.Tasks().Get(ctx, taskID)
+		if err != nil || task == nil {
+			return false
+		}
+		if stepID == "" {
+			stepID = task.WorkflowStepID
+		}
+		if workflowID == "" {
+			workflowID = task.WorkflowID
+		}
+	}
+	names, err := b.stepNames(ctx, workflowID, "", true)
+	return err == nil && b.cfg.isHumanStep(names[stepID])
+}
+
+// columnAlert builds the applicable alert and marker, if any.
+func (b *bot) columnAlert(ctx context.Context, c stepChange, previous string) (alert, string, error) {
+	moveMarker := columnMarker(previous, c)
 	if !c.knownTask {
 		task, err := b.host.Tasks().Get(ctx, c.TaskID)
 		if err != nil {
-			return alert{}, false, err
+			return alert{}, "", err
 		}
 		if task == nil {
-			return alert{}, false, nil
+			return alert{}, "", nil
 		}
-		c.Title, c.State, c.Ephemeral, c.UpdatedAt = task.Title, task.State, task.IsEphemeral, task.UpdatedAt
+		c.Title, c.State, c.Ephemeral = task.Title, task.State, task.IsEphemeral
+		if c.UpdatedAt == "" {
+			c.UpdatedAt = task.UpdatedAt
+		}
+		if c.WorkflowID == "" {
+			c.WorkflowID = task.WorkflowID
+		}
 	}
 	if c.Ephemeral || (c.State == "COMPLETED" && b.cfg.AlertCompleted) {
-		return alert{}, false, nil
+		return alert{}, "", nil
 	}
 	title := c.Title
 	if title == "" {
 		title = untitledTask
 	}
-	names := b.stepNames(ctx, c.WorkflowID, c.FromWorkflowID)
-	detail := columnName(names, previous) + " vers " + columnName(names, c.StepID)
-	return alert{Kind: alertMoved, TaskID: c.TaskID, TaskTitle: title, Detail: detail, WorkflowID: c.WorkflowID}, true, nil
+	names, err := b.stepNames(ctx, c.WorkflowID, c.FromWorkflowID, b.cfg.AlertHumanSteps)
+	if err != nil {
+		return alert{}, "", err
+	}
+	a := alert{TaskID: c.TaskID, TaskTitle: title, WorkflowID: c.WorkflowID}
+	if name := names[c.StepID]; b.cfg.AlertHumanSteps && b.cfg.isHumanStep(name) {
+		a.Kind, a.Detail = alertHuman, humanStepDetail(name)
+		at := c.markerTime()
+		if c.TransitionID > 0 {
+			at = strconv.FormatInt(c.TransitionID, 10)
+		}
+		return a, humanAlertMarkerPrefix + c.StepID + "@" + at, nil
+	}
+	if b.cfg.AlertColumnMoves {
+		a.Kind = alertMoved
+		a.Detail = columnName(names, previous) + " vers " + columnName(names, c.StepID)
+		return a, moveMarker, nil
+	}
+	return alert{}, "", nil
 }
 
 // columnMarker dedupes redelivery of one move. kandev may send no transition
 // id, so the task's update time stands in; a later identical move then still
 // alerts.
 func columnMarker(previous string, c stepChange) string {
-	at := c.Transition
-	if at == "" {
-		at = c.UpdatedAt
-	}
-	return "moved:" + previous + ">" + c.StepID + "@" + at
+	return "moved:" + previous + ">" + c.StepID + "@" + c.markerTime()
 }
 
-// stepNames maps step ids to column names for the given workflows. A
-// workflow whose steps cannot be read is skipped; its columns then show as
-// unknown rather than failing the alert.
-func (b *bot) stepNames(ctx context.Context, workflowIDs ...string) map[string]string {
+func (c stepChange) markerTime() string {
+	if c.Transition != "" {
+		return c.Transition
+	}
+	return c.UpdatedAt
+}
+
+// stepNames tolerates missing names for ordinary move alerts. Intervention
+// classification requires a successful read of the destination workflow.
+func (b *bot) stepNames(ctx context.Context, destination, origin string, requireDestination bool) (map[string]string, error) {
 	names := map[string]string{}
-	seen := map[string]bool{}
-	for _, id := range workflowIDs {
-		if id == "" || seen[id] {
+	if origin == destination || !b.cfg.AlertColumnMoves {
+		origin = ""
+	}
+	for _, id := range []string{destination, origin} {
+		if id == "" {
 			continue
 		}
-		seen[id] = true
 		steps, err := b.host.Workflows().ListSteps(ctx, id)
 		if err != nil {
+			if requireDestination && id == destination {
+				return nil, err
+			}
 			log.Printf("telegram: reading columns of a workflow: %v", err)
 			continue
 		}
@@ -164,7 +236,7 @@ func (b *bot) stepNames(ctx context.Context, workflowIDs ...string) map[string]s
 			names[s.ID] = s.Name
 		}
 	}
-	return names
+	return names, nil
 }
 
 func columnName(names map[string]string, stepID string) string {
@@ -178,17 +250,23 @@ func columnName(names map[string]string, stepID string) string {
 type taskStepLog []taskStepEntry
 
 type taskStepEntry struct {
-	TaskID string
-	StepID string
+	TaskID       string
+	StepID       string
+	WorkflowID   string
+	TransitionID int64
 }
 
 func (l taskStepLog) get(taskID string) string {
+	return l.entry(taskID).StepID
+}
+
+func (l taskStepLog) entry(taskID string) taskStepEntry {
 	for _, e := range l {
 		if e.TaskID == taskID {
-			return e.StepID
+			return e
 		}
 	}
-	return ""
+	return taskStepEntry{}
 }
 
 // set records a column, moving the task to the newest end and dropping the
@@ -218,8 +296,10 @@ func (s stateStore) taskSteps(ctx context.Context) (taskStepLog, error) {
 		item, _ := raw.(map[string]any)
 		taskID, _ := item["task_id"].(string)
 		stepID, _ := item["step_id"].(string)
+		workflowID, _ := item["workflow_id"].(string)
+		transitionID, _ := item["transition_id"].(float64)
 		if taskID != "" && stepID != "" {
-			steps = append(steps, taskStepEntry{TaskID: taskID, StepID: stepID})
+			steps = append(steps, taskStepEntry{TaskID: taskID, StepID: stepID, WorkflowID: workflowID, TransitionID: int64(transitionID)})
 		}
 	}
 	return steps, nil
@@ -228,7 +308,9 @@ func (s stateStore) taskSteps(ctx context.Context) (taskStepLog, error) {
 func (s stateStore) setTaskSteps(ctx context.Context, steps taskStepLog) error {
 	items := make([]any, 0, len(steps))
 	for _, e := range steps {
-		items = append(items, map[string]any{"task_id": e.TaskID, "step_id": e.StepID})
+		items = append(items, map[string]any{
+			"task_id": e.TaskID, "step_id": e.StepID, "workflow_id": e.WorkflowID, "transition_id": e.TransitionID,
+		})
 	}
 	return s.set(ctx, stateKeyTaskSteps, map[string]any{"entries": items})
 }

@@ -28,7 +28,7 @@ type bot struct {
 	// case the write failed. Only the alert loop touches it.
 	sentMemo sentSet
 	// settledMemo is the users each queued task alert is settled for, kept in
-	// case the queue write failed. Only the alert loop touches it.
+	// case the queue write failed. Protected by queueMu.
 	settledMemo map[taskAlertKey]map[int64]bool
 	// retryAt is when a wake may flush again after a retryable failure.
 	// Only the alert loop touches it.
@@ -42,7 +42,7 @@ type bot struct {
 	feedbackMu sync.Mutex
 	// feedbackWakes tracks wake sends started by the poller.
 	feedbackWakes sync.WaitGroup
-	// stepsMu serialises read-modify-write of the last-seen column log.
+	// stepsMu serialises task events that update the column and alert logs.
 	stepsMu sync.Mutex
 	// mutedMu serialises read-modify-write of the muted task list.
 	mutedMu sync.Mutex

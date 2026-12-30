@@ -55,7 +55,7 @@ func TestInteractionAlert_ClarificationUsesFirstLineOfFirstQuestion(t *testing.T
 
 func TestFormatAlerts_Single(t *testing.T) {
 	msg := formatAlerts([]alert{{Kind: alertPermission, TaskID: "task-1", TaskTitle: "Fix login", Detail: "Run npm test (execute)"}}, testBase)
-	require.Equal(t, "Autorisation demandée : Fix login\nRun npm test (execute)", msg.Text)
+	require.Equal(t, "Autorisation demandée : Fix login\nRun npm test (execute)\nAction : répondre dans Kandev.", msg.Text)
 	require.Equal(t, []linkButton{
 		{Text: "Ouvrir la tâche", URL: testBase + "/t/task-1"},
 		{Text: "Actualiser", Data: "r:task-1"}, {Text: "Muter", Data: "m:task-1"},
@@ -143,4 +143,42 @@ func TestFormatAlerts_NoEmDash(t *testing.T) {
 		require.NotContains(t, single.Text, "—")
 		require.NotContains(t, multi.Text, "—")
 	}
+}
+
+func TestFormatAlerts_HumanIntervention(t *testing.T) {
+	b, _, _ := newHumanAlertBot(t)
+	a, ok := columnEvent(t, b, eventTaskMoved, moved("task-1", "agent", "validation", "tr-1"))
+	require.True(t, ok)
+
+	msg := formatAlerts([]alert{a}, testBase)
+	require.Equal(t, "Intervention requise : Fix login\nColonne « Validation humaine ». Action : lire le rapport final dans Kandev et décider (accepter, corriger ou bloquer).\nAucune décision ne peut être prise depuis Telegram.", msg.Text)
+	require.Equal(t, []linkButton{
+		{Text: "Ouvrir la tâche", URL: testBase + "/t/task-1"},
+		{Text: "Actualiser", Data: "r:task-1"},
+		{Text: "Muter", Data: "m:task-1"},
+	}, msg.Buttons)
+	require.Equal(t, msg.Buttons[1:], formatAlerts([]alert{a}, "").Buttons)
+
+	batch := formatAlerts([]alert{a, {Kind: alertClarification, TaskID: "task-2", TaskTitle: "Question factice"}}, testBase)
+	require.Contains(t, batch.Text, "- Intervention requise : Fix login. Colonne « Validation humaine ». Action : lire le rapport final")
+	require.Contains(t, batch.Text, "- Question en attente : Question factice. Action : répondre dans Kandev.")
+	require.True(t, strings.HasSuffix(batch.Text, "\nAucune décision ne peut être prise depuis Telegram."))
+	require.Len(t, batch.Buttons, 2)
+}
+
+func TestFormatAlerts_HumanInterventionLongFields(t *testing.T) {
+	b, host, _ := newHumanAlertBot(t)
+	longName := strings.Repeat("😀", 600)
+	b.cfg.HumanSteps = []string{longName}
+	host.data().steps["wf-1"] = append(host.data().steps["wf-1"], pluginsdk.WorkflowStep{ID: "custom", Name: longName})
+	columnEvent(t, b, eventTaskCreated, taskEvent("task-1", "agent", "TODO", "t1"))
+	event := taskEvent("task-1", "custom", "REVIEW", "t2")
+	event["title"] = strings.Repeat("à", 600)
+	a, ok := columnEvent(t, b, eventTaskUpdated, event)
+	require.True(t, ok)
+	require.LessOrEqual(t, utf8.RuneCountInString(a.Detail), maxDetailRunes)
+	msg := formatAlerts([]alert{a}, testBase)
+	require.Contains(t, msg.Text, "… ». Action : ouvrir la tâche dans Kandev et intervenir.")
+	require.True(t, strings.HasSuffix(msg.Text, "Aucune décision ne peut être prise depuis Telegram."))
+	require.LessOrEqual(t, len(utf16.Encode([]rune(msg.Text))), maxMessageUnits)
 }

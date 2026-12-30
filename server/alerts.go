@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log"
+	"slices"
 	"time"
 
 	"github.com/kandev/kandev/pkg/pluginsdk"
@@ -81,12 +82,20 @@ func (b *bot) enqueue(ctx context.Context, qa queuedTaskAlert) error {
 			return nil
 		}
 	}
+	if qa.Kind == alertHuman {
+		queue = slices.DeleteFunc(queue, func(q queuedTaskAlert) bool {
+			return q.Kind == alertReview && q.TaskID == qa.TaskID &&
+				len(q.SettledFor) == 0 && len(b.settledMemo[q.key()]) == 0
+		})
+	}
 	return b.store.setTaskAlertQueue(ctx, capQueue(append(queue, qa)))
 }
 
 // markSettled records in memory that a queued task alert is settled for a
 // user, so a failed queue write cannot make the next cycle send it again.
 func (b *bot) markSettled(k taskAlertKey, userID int64) {
+	b.queueMu.Lock()
+	defer b.queueMu.Unlock()
 	if b.settledMemo == nil {
 		b.settledMemo = map[taskAlertKey]map[int64]bool{}
 	}
@@ -97,6 +106,8 @@ func (b *bot) markSettled(k taskAlertKey, userID int64) {
 }
 
 func (b *bot) isSettled(q queuedTaskAlert, userID int64) bool {
+	b.queueMu.Lock()
+	defer b.queueMu.Unlock()
 	return q.settledFor(userID) || b.settledMemo[q.key()][userID]
 }
 
@@ -173,14 +184,11 @@ func (b *bot) flushAlerts(ctx context.Context) {
 	if err != nil && ctx.Err() == nil {
 		log.Printf("telegram: reconciling pending interactions: %v", err)
 	}
-	queued, err := b.store.taskAlertQueue(ctx)
-	if err != nil && ctx.Err() == nil {
-		log.Printf("telegram: %v", err)
-	}
 
 	titles := map[string]string{}
 	nextSent := sentSet{}
 	anySettled := false
+	hadQueued := false
 	var rejected string
 	for _, userID := range b.cfg.AllowedUserIDs {
 		var alerts []alert
@@ -196,6 +204,13 @@ func (b *bot) flushAlerts(ctx context.Context) {
 			alerts = append(alerts, interactionAlert(in, b.taskTitle(ctx, in.TaskID, titles)))
 			newIDs = append(newIDs, in.ID)
 		}
+		// Read again for each recipient: a human step may have removed
+		// an unsent review while a previous delivery was in flight.
+		queued, err := b.store.taskAlertQueue(ctx)
+		if err != nil && ctx.Err() == nil {
+			log.Printf("telegram: %v", err)
+		}
+		hadQueued = hadQueued || len(queued) > 0
 		var keys []taskAlertKey
 		for _, q := range queued {
 			if b.isSettled(q, userID) {
@@ -235,7 +250,7 @@ func (b *bot) flushAlerts(ctx context.Context) {
 		b.retryAt = b.clock.Now().Add(b.reconcileEvery)
 	}
 
-	if len(queued) > 0 {
+	if hadQueued || len(b.cfg.AllowedUserIDs) == 0 {
 		if err := b.settleQueued(ctx); err != nil && ctx.Err() == nil {
 			log.Printf("telegram: %v", err)
 		}
@@ -407,6 +422,11 @@ func (b *bot) taskAlertFromEvent(ctx context.Context, payload map[string]any) (a
 		title = untitledTask
 	}
 	workflowID, _ := payload["workflow_id"].(string)
+	b.stepsMu.Lock()
+	defer b.stepsMu.Unlock()
+	if kind == alertReview && b.cfg.AlertHumanSteps && b.reviewInHumanStep(ctx, taskID, workflowID, payload) {
+		return alert{}, false, nil
+	}
 	return b.queueTaskAlert(ctx, alert{Kind: kind, TaskID: taskID, TaskTitle: title, WorkflowID: workflowID}, newState+"@"+updatedAt)
 }
 

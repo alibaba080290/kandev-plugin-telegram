@@ -423,3 +423,119 @@ func TestSmokeSim_C03_ProjetTronque(t *testing.T) {
 	require.Contains(t, text, "message tronqué")
 	require.Contains(t, text, testBase)
 }
+
+func newHumanSmokeSim(t *testing.T) *smokeSim {
+	t.Helper()
+	s := newSmokeSim(t)
+	cfg, err := loadConfig(nil)
+	require.NoError(t, err)
+	s.bot.cfg.AlertHumanSteps = cfg.AlertHumanSteps
+	s.bot.cfg.AlertColumnMoves = cfg.AlertColumnMoves
+	s.bot.cfg.HumanSteps = cfg.HumanSteps
+	s.host.data().steps = humanAlertSteps()
+	s.humanEvent(eventTaskCreated, taskEvent("task-1", "agent", "TODO", "t1"))
+	return s
+}
+
+func (s *smokeSim) humanEvent(event string, payload map[string]any) {
+	s.t.Helper()
+	p := feedbackPlugin(s.bot)
+	require.NoError(s.t, p.OnEvent(s.t.Context(), &pluginsdk.Event{EventType: event, Payload: payload}))
+}
+
+func TestSmokeSim_HumanStepPositive(t *testing.T) {
+	for _, tc := range []struct{ step, name, action string }{
+		{"validation", "Validation humaine", "lire le rapport final dans Kandev et décider"},
+		{"merge", "Validation de fusion", "vérifier la PR, fusionner ou refuser vous-même sur GitHub"},
+		{"blocked", "Bloqué", "lire la cause du blocage dans le plan Kandev"},
+		{"product", "Validation produit", "valider ou refuser le produit dans Kandev"},
+	} {
+		t.Run(tc.step, func(t *testing.T) {
+			s := newHumanSmokeSim(t)
+			s.humanEvent(eventTaskMoved, moved("task-1", "agent", tc.step, "tr-1"))
+			s.humanEvent(eventTaskUpdated, taskEvent("task-1", tc.step, "REVIEW", "t2"))
+			s.bot.flushAlerts(t.Context())
+			require.Len(t, s.api.messages(), 1)
+			msg := s.lastMessage()
+			require.Contains(t, msg.Text, "Intervention requise")
+			require.Contains(t, msg.Text, "Colonne « "+tc.name+" ». Action : "+tc.action)
+			require.Equal(t, []tgInlineButton{{Text: "Ouvrir la tâche", URL: testBase + "/t/task-1"}}, msg.ReplyMarkup.InlineKeyboard[0])
+		})
+	}
+}
+
+func TestSmokeSim_HumanStepNegativeAgentSteps(t *testing.T) {
+	s := newHumanSmokeSim(t)
+	for _, step := range []string{"ci", "publication", "agent", "done"} {
+		s.humanEvent(eventTaskUpdated, taskEvent("task-1", step, "IN_PROGRESS", step))
+	}
+	s.bot.flushAlerts(t.Context())
+	require.Empty(t, s.api.messages())
+}
+
+func TestSmokeSim_HumanStepRestart(t *testing.T) {
+	s := newHumanSmokeSim(t)
+	payload := taskEvent("task-1", "validation", "REVIEW", "t2")
+	s.humanEvent(eventTaskUpdated, payload)
+	s.restart()
+	s.humanEvent(eventTaskUpdated, payload)
+	s.bot.flushAlerts(t.Context())
+	require.Len(t, s.api.messages(), 1)
+
+	s.restart()
+	s.humanEvent(eventTaskUpdated, payload)
+	s.bot.flushAlerts(t.Context())
+	require.Len(t, s.api.messages(), 1)
+}
+
+func TestSmokeSim_HumanStepRetry(t *testing.T) {
+	s := newHumanSmokeSim(t)
+	s.api.queueFault("sendMessage", fakeBotFault{status: http.StatusTooManyRequests})
+	s.humanEvent(eventTaskUpdated, taskEvent("task-1", "blocked", "REVIEW", "t2"))
+	s.bot.flushAlerts(t.Context())
+	require.Empty(t, s.api.messages())
+
+	s.clock.advance(reconcileInterval)
+	s.bot.flushAlerts(t.Context())
+	require.Len(t, s.api.messages(), 1)
+	s.bot.flushAlerts(t.Context())
+	require.Len(t, s.api.messages(), 1)
+}
+
+func TestSmokeSim_HumanStepReviewDedup(t *testing.T) {
+	s := newHumanSmokeSim(t)
+	s.bot.cfg.AlertReview = true
+	s.bot.cfg.AlertColumnMoves = true
+	s.humanEvent(eventTaskStateChanged, stateChanged("task-1", "IN_PROGRESS", "REVIEW", "t2"))
+	s.humanEvent(eventTaskUpdated, taskEvent("task-1", "validation", "REVIEW", "t3"))
+	s.bot.flushAlerts(t.Context())
+	require.Len(t, s.api.messages(), 1)
+	text := s.lastMessage().Text
+	require.Contains(t, text, "Intervention requise")
+	require.NotContains(t, text, "En attente de revue")
+	require.NotContains(t, text, "Changement de colonne")
+}
+
+func TestSmokeSim_HumanStepColumnMovesOff(t *testing.T) {
+	s := newHumanSmokeSim(t)
+	s.humanEvent(eventTaskMoved, moved("task-1", "agent", "ci", "tr-1"))
+	s.humanEvent(eventTaskMoved, moved("task-1", "ci", "blocked", "tr-2"))
+	s.bot.flushAlerts(t.Context())
+	require.Len(t, s.api.messages(), 1)
+	require.Contains(t, s.lastMessage().Text, "Intervention requise")
+	require.NotContains(t, s.lastMessage().Text, "Changement de colonne")
+}
+
+func TestSmokeSim_HumanStepOfficialInteraction(t *testing.T) {
+	s := newHumanSmokeSim(t)
+	s.host.setPending(permission("permission-factice", "task-1", "Action factice"))
+	s.humanEvent(eventPendingActionChanged, nil)
+	s.bot.flushAlerts(t.Context())
+	require.Len(t, s.api.messages(), 1)
+	msg := s.lastMessage()
+	require.Contains(t, msg.Text, "Action : répondre dans Kandev.")
+	require.Equal(t, [][]tgInlineButton{
+		{{Text: "Ouvrir la tâche", URL: testBase + "/t/task-1"}},
+		{{Text: "Actualiser", CallbackData: "r:task-1"}, {Text: "Muter", CallbackData: "m:task-1"}},
+	}, msg.ReplyMarkup.InlineKeyboard)
+}

@@ -95,6 +95,14 @@ Le mainteneur a arrêté cette classification le 2026-12-29.
 
 - **REL-2** — Clos par TG-REL-2. Le [vérificateur de version](scripts/verify-release-version.sh) applique la même règle au manifeste source et au manifeste archivé. Il accepte la version avec des guillemets doubles, des guillemets simples ou sans guillemets. La version reste 0.5.0.
 
+## TG-ALERT-HUMAN · Alertes des interventions humaines
+
+- **État** — Lot K09 en cours pour la version 0.6.0.
+- **Objectif** — Alerter sur l’entrée en Validation humaine, Validation de fusion, Validation produit ou Bloqué, avec l’action attendue et le lien Kandev. Les demandes officielles en attente continuent à utiliser le signal des interactions. Les colonnes d’agent et les attentes ordinaires sont silencieuses pour les alertes d’intervention.
+- **Périmètre** — Utiliser les événements et les lectures du SDK déjà autorisés, la file durable et les boutons de consultation existants. La carte de réglages affiche les alertes actives.
+- **Limites** — Le SDK ne donne pas accès à l’autorisation locale de publication. L’agent de publication signale l’attente via `notify_user`. Renommer une colonne exige de mettre à jour `human_steps`. Une entrée dans Bloqué alerte également pour un incident d’infrastructure. Un message de revue déjà envoyé peut précéder un message d’intervention.
+- **Contrôles** — Comparer les tests et reçus Go au commit de référence, puis vérifier les cas positifs et négatifs avec le mainteneur sur un bot et une instance TEST dédiés. [Recette des alertes d’intervention](docs/SMOKE.md#alertes-dintervention-tg-alert-human)
+
 ## Phases ultérieures
 
 ### TG-V3b · Fichiers et rapports, autorisation distincte

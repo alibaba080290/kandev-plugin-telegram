@@ -43,7 +43,7 @@ const helpText = "Commandes Telegram\n" +
 	"/unmute : Lister les tâches en sourdine. Ajoutez des mots du titre ou all pour rétablir les alertes.\n" +
 	"/aide ou /help : Afficher cette aide.\n\n" +
 	"Les fiches et les alertes individuelles proposent Actualiser, Muter et Ouvrir la tâche si le lien est configuré. " +
-	"Les demandes officielles se traitent dans Kandev.\n\n" +
+	"Les alertes d’intervention indiquent la colonne et l’action attendue. Les demandes officielles se traitent dans Kandev.\n\n" +
 	"Avis consultatifs : utilisez les boutons ou, si le texte libre est proposé, répondez au message de la demande ou commencez votre avis par son code.\n\n" +
 	"Réveil du chef de projet\n" +
 	"1. Utilisez /projet ou /task <mots> pour trouver la tâche. Ouvrez son lien Kandev si disponible.\n" +

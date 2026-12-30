@@ -22,6 +22,8 @@ type config struct {
 	AlertFailed       bool
 	AlertReview       bool
 	AlertColumnMoves  bool
+	AlertHumanSteps   bool
+	HumanSteps        []string
 	FeedbackWake      bool
 	// QuietHours is nil when quiet hours are off.
 	QuietHours *quietHours
@@ -39,6 +41,8 @@ func loadConfig(raw map[string]any) (config, error) {
 		AlertFailed:       configBool(raw, "alert_failed", true),
 		AlertReview:       configBool(raw, "alert_review", false),
 		AlertColumnMoves:  configBool(raw, "alert_column_moves", false),
+		AlertHumanSteps:   configBool(raw, "alert_human_steps", true),
+		HumanSteps:        parseHumanSteps(configString(raw, "human_steps")),
 		FeedbackWake:      configBool(raw, "feedback_wake", false),
 	}
 
@@ -68,6 +72,35 @@ func loadConfig(raw map[string]any) (config, error) {
 	}
 	cfg.AlertWorkflows = parseWorkflowFilter(configString(raw, "alert_workflows"))
 	return cfg, nil
+}
+
+const defaultHumanSteps = "Validation humaine, Validation de fusion, Validation produit, Bloqué"
+
+func parseHumanSteps(value string) []string {
+	var names []string
+	for _, part := range strings.Split(value, ",") {
+		if name := strings.Join(strings.Fields(part), " "); name != "" {
+			names = append(names, name)
+		}
+	}
+	if len(names) == 0 {
+		return strings.Split(defaultHumanSteps, ", ")
+	}
+	return names
+}
+
+func normalizeStepName(name string) string {
+	return strings.ToLower(strings.Join(strings.Fields(name), ""))
+}
+
+func (c config) isHumanStep(name string) bool {
+	normalized := normalizeStepName(name)
+	for _, step := range c.HumanSteps {
+		if normalized == normalizeStepName(step) {
+			return true
+		}
+	}
+	return false
 }
 
 // missingSettings lists the settings the bot cannot run without.

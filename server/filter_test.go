@@ -128,7 +128,7 @@ func TestFlushAlerts_WorkflowFilter(t *testing.T) {
 	b.flushAlerts(ctx)
 	sent := tg.sentMessages()
 	require.Len(t, sent, 1)
-	require.Equal(t, "Autorisation demandée : Fix login\nRun npm test (execute)", sent[0].Msg.Text)
+	require.Equal(t, "Autorisation demandée : Fix login\nRun npm test (execute)\nAction : répondre dans Kandev.", sent[0].Msg.Text)
 }
 
 func TestAlertFilter_UnknownWorkflowIsNotDropped(t *testing.T) {

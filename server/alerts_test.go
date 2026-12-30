@@ -41,7 +41,7 @@ func TestFlushAlerts_NewPendingInteractionAlertsEachUserOnce(t *testing.T) {
 	require.Len(t, sent, 2)
 	require.Equal(t, int64(42), sent[0].ChatID)
 	require.Equal(t, int64(43), sent[1].ChatID)
-	require.Equal(t, "Autorisation demandée : Fix login\nRun npm test (execute)", sent[0].Msg.Text)
+	require.Equal(t, "Autorisation demandée : Fix login\nRun npm test (execute)\nAction : répondre dans Kandev.", sent[0].Msg.Text)
 	require.Equal(t, testBase+"/t/task-1", sent[0].Msg.Buttons[0].URL)
 	require.Equal(t, int64(0), sent[0].ReplyTo)
 
@@ -112,7 +112,7 @@ func TestFlushAlerts_ClarificationAndUnknownTaskTitle(t *testing.T) {
 		Status:    pluginsdk.InteractionStatusPending,
 		Questions: []pluginsdk.InteractionQuestion{{Prompt: "Which DB?\nmore"}}})
 	b.flushAlerts(ctx)
-	require.Equal(t, "Question en attente : Tâche sans titre\nWhich DB?", tg.sentMessages()[0].Msg.Text)
+	require.Equal(t, "Question en attente : Tâche sans titre\nWhich DB?\nAction : répondre dans Kandev.", tg.sentMessages()[0].Msg.Text)
 }
 
 func TestFlushAlerts_InteractionToggleOffMarksSeenWithoutSending(t *testing.T) {
@@ -468,7 +468,7 @@ func TestFlushAlerts_RejectedButtonFallsBackToPlainMessage(t *testing.T) {
 	b.flushAlerts(ctx)
 	msgs := tg.sentMessages()
 	require.Len(t, msgs, 1)
-	require.Equal(t, "Autorisation demandée : Fix login\nRun npm test (execute)", msgs[0].Msg.Text)
+	require.Equal(t, "Autorisation demandée : Fix login\nRun npm test (execute)\nAction : répondre dans Kandev.", msgs[0].Msg.Text)
 	require.Empty(t, msgs[0].Msg.Buttons)
 	require.Equal(t, 3, tg.sendAttempts(), "with links, then actions only, then plain text, each once")
 

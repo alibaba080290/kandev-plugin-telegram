@@ -52,6 +52,15 @@ func (p *telegramPlugin) statusWebhook(ctx context.Context, host pluginsdk.Host)
 		body["missing"] = missing
 		body["configured"] = len(missing) == 0
 		body["allowed_users"] = len(cfg.AllowedUserIDs)
+		body["alerts"] = map[string]any{
+			"interactions":     cfg.AlertInteractions,
+			"completed":        cfg.AlertCompleted,
+			"failed":           cfg.AlertFailed,
+			"review":           cfg.AlertReview,
+			"column_moves":     cfg.AlertColumnMoves,
+			"human_steps":      cfg.AlertHumanSteps,
+			"human_step_names": cfg.HumanSteps,
+		}
 		if warnings := cfg.warnings(); warnings != nil {
 			body["warnings"] = warnings
 		}

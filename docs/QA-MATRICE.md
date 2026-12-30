@@ -46,6 +46,19 @@ Les identifiants suivent l’ordre du [SMOKE](SMOKE.md). Une ligne peut couvrir 
 | C05 · Hors liste et groupe | `TestSmokeSim_C02_C03_C04_C05_C06_ProjetEtAide` | Observer le silence et l’absence d’effet avec des comptes et chats de test. | — |
 | C06 · `/aide`, `/help` et réveil | `TestSmokeSim_C02_C03_C04_C05_C06_ProjetEtAide` vérifie le texte des deux commandes. | Vérifier les deux réponses Telegram. | Suivre le lien, envoyer le message de réveil ou relancer la session dans Kandev. Le parcours de réveil TG-V2c demande une action humaine. |
 
+## Alertes d’intervention TG-ALERT-HUMAN
+
+| SMOKE | SIMULÉ automatisé | RÉEL sur TEST |
+| --- | --- | --- |
+| H01 · Validation humaine et revue associée | `TestSmokeSim_HumanStepPositive` et `TestSmokeSim_HumanStepReviewDedup` | Vérifier une alerte, le lien et l’action sur téléphone. |
+| H02 · Validation de fusion et Validation produit | `TestSmokeSim_HumanStepPositive` | Vérifier les actions et les liens des deux tâches factices. |
+| H03 · Blocage | `TestSmokeSim_HumanStepPositive` | Vérifier le motif et l’action dans Kandev. |
+| H04 · Permission ou question officielle | `TestSmokeSim_HumanStepOfficialInteraction` et `TestFlushAlerts_ClarificationAndUnknownTaskTitle` | Vérifier la ligne d’action et répondre dans Kandev. |
+| H05 · Attentes ordinaires et réglage des mouvements | `TestSmokeSim_HumanStepNegativeAgentSteps` et `TestSmokeSim_HumanStepColumnMovesOff` | Vérifier l’absence de nouvelles alertes pour les colonnes d’agent. |
+| H06 · Répétition, redémarrage et nouvelle entrée | `TestSmokeSim_HumanStepRestart` et `TestHumanStepAlert_StaleTransitionDoesNotRepeatOrHideReentry` | Observer les notifications avant et après redémarrage, puis à la nouvelle entrée. |
+| H07 · Réglage désactivé et tâche mutée | `TestHumanStepAlert_ExcludedEvents` et `TestHumanStepAlert_RespectsMuteAndWorkflowFilter` | Vérifier le silence dans les deux cas. |
+| Reprise de livraison | `TestSmokeSim_HumanStepRetry` et `TestHumanStepAlert_QuietHoursAndRetryPerRecipient` | Vérifier le parcours normal à débit de test. L’injection d’erreurs est simulée. |
+
 ## Fautes de transport
 
 `TestSmokeSim_Transport` vérifie le 429 avec `retry_after`, un 5xx, une coupure de connexion et une échéance HTTP. Ces fautes sont injectées sur le faux serveur. La recette RÉEL utilise des débits de test modérés.
