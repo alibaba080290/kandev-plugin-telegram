@@ -63,6 +63,50 @@ Pour un essai avant commit, copier dans l'extraction les seuls fichiers modifié
 
 Garder le bac à sable actif et conserver la configuration globale. Éviter `go env -w`, `git config --global`, les téléchargements et les installations. Si Git demande un répertoire de confiance pour lire le SDK, utiliser `git -c safe.directory="$sdk" -C "$sdk" rev-parse HEAD`. Retirer les fichiers temporaires de l'espace de travail après les contrôles. Exclure des commits les archives `.tar.gz`, les sorties `.build/`, les caches et les fichiers de remplacement du bac à sable, dont `.bashrc`, `.mcp.json`, `.vscode/` et `.idea/`.
 
+## Contrôle Go administré (Kandev Dev Tools 0.5 ou supérieur)
+
+Ce contrôle est obligatoire et non transférable. Il s'applique au dépôt `alibaba080290/kandev-plugin-telegram`, dans le périmètre admis par le contrôleur, aux étapes Développement, Test & Review et QA fonctionnelle et graphique. L'admission en QA exige un `QA_REVIEWED_COMMIT` égal à HEAD.
+
+### Fonctionnement
+
+Un contrôleur local lance automatiquement `go test -json -count=1 ./server/...`, hors ligne, sur le commit HEAD. Il ignore les fichiers non commités et produit au plus un reçu par tâche, SHA et étape.
+
+Consulter ce reçu avec `qa_go_status(expected_head=<SHA complet en minuscules>)`. L'outil est en lecture seule et ne relance rien. Ne pas accéder à Docker, au socket, au registre ou aux journaux privés. Ne pas créer de commit vide ni déplacer la tâche pour forcer un test.
+
+| Résultat | Conduite |
+|---|---|
+| `status=ok` | La lecture a réussi ; cela ne dit rien des tests |
+| `pending`, `running` | Attente normale : rester à l'étape, sans interrogation rapide en boucle |
+| `passed` | Vérifier le reçu complet |
+| `failed` | Distinguer défaut, anomalie préexistante et limite technique |
+| `blocked`, refus, résultat non vérifiable | Incident d'infrastructure à signaler au pilote |
+
+Un reçu `running` sans mise à jour depuis plus de 15 minutes, ou `pending` anormalement long, est à signaler après vérification de l'admission.
+
+### Reçu valide
+
+`passed` exige `exit_code=0`, des tests réellement réussis, aucun test échoué ou ignoré, et la concordance exacte du commit, du dépôt et de l'étape.
+
+Consigner `task_id`, `repository_id`, `commit`, `step_id`, `sdk_commit`, `image_id`, `snapshot_sha256`, `log_sha256`, `exit_code`, `tests.pass`, `tests.fail`, `tests.skip` et la date.
+
+Le SDK doit correspondre à `.kandev-sdk-ref`. L'image doit correspondre à la référence administrée consignée dans le plan privé. En cas d'écart, demander la preuve du changement administré et réévaluer la comparaison.
+
+Les valeurs du reçu restent dans le plan privé. Ne jamais écrire d'identifiant local, d'UUID ou d'empreinte d'installation dans ce dépôt.
+
+### Par étape
+
+- **Développement** : créer le commit local, puis obtenir le reçu de cette étape avant de transmettre.
+- **Test & Review** : obtenir un reçu distinct pour le même SHA, avant d'écrire le marqueur.
+- **QA**, si applicable : obtenir un troisième reçu. Ne pas créer une QA artificielle.
+
+Comparer l'identité des tests entre la référence du lot et la version finale. Aucun nombre de tests n'est une constante du projet ; justifier tout ajout, retrait ou changement.
+
+### Autres contrôles
+
+Le reçu Go ne remplace pas, selon le périmètre : `make vet`, `make verify-package-host`, `make package`, `npm run test:ui`, les scans de sécurité et la recette réelle du bot.
+
+Ne jamais utiliser le token de production, ni lancer deux pollers sur le même bot. Ne pas toucher au bot ni au Kandev de production.
+
 ## Bot Telegram et données de test
 
 Utiliser un seul poller par bot. Pour une recette, utiliser un bot distinct sur un Kandev de test selon le [scénario SMOKE](docs/SMOKE.md). Réserver le bot et le jeton de production à l'exploitation. Utiliser des exemples factices et garder secrets, jetons et identifiants réels de chats ou d'utilisateurs hors des journaux, tests, documents et captures.
