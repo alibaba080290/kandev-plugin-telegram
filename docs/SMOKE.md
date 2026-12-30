@@ -1,4 +1,4 @@
-# Recettes TG-V2a, TG-V2b et TG-V2c sur bot et Kandev de test
+# Recettes Telegram sur bot et Kandev de test
 
 Le mainteneur fournit un bot Telegram et une instance Kandev distincts de la production. Utilisez un seul poller pour le bot de test. Notez le SHA du commit, le nom de l’archive et les résultats des étapes. Consignez la version de Kandev dans les preuves internes de recette. Gardez les jetons et les identifiants réels hors des traces et captures.
 
@@ -54,3 +54,14 @@ Utilisez le paquet 0.4.0 sur le bot et le Kandev de test. Vérifiez le périmèt
 6. Envoyez `/aide` et `/help`. Suivez le parcours décrit jusqu’à la session de la tâche pilote ou de la tâche concernée. Envoyez-y un message factice, ou relancez la session dans Kandev si nécessaire. Vérifiez la reprise dans Kandev. Les questions et les approbations officielles sont traitées dans Kandev.
 
 Identifiez la preuve comme **TG-V2C-QA-R01**. Si le bot ou Kandev de test manque, consignez la recette comme non réalisée. Les recettes TG-V2a, TG-V2b et TG-V2c doivent être validées avant tout déploiement.
+
+## Réveil TG-REPRISE
+
+Prévoyez environ 15 minutes sur Kandev TEST avec le bot dédié. Le mainteneur installe le paquet 0.5.0 issu du SHA contrôlé, réapprouve `api_write: messages` et active `feedback_wake`.
+
+1. Sur une tâche factice avec deux sessions, utilisez une session secondaire pour appeler `request_project_feedback` avec une question et deux choix factices, `wake_on_answer: true` et une clé stable. Attendez la fin du tour.
+2. Choisissez un bouton dans Telegram. Vérifiez qu’un seul rappel avec le `request_id` et l’invitation à appeler `read_project_feedback` arrive dans la session secondaire. Vérifiez que la session primaire ne reçoit aucun rappel et que le message ne contient ni option, ni texte, ni nom ou identifiant du répondant. Constatez la reprise de l’agent et la relecture de l’avis.
+3. Choisissez l’autre bouton, puis redémarrez le plugin sur TEST. Vérifiez que le rappel ne se répète pas et que le premier avis reste lisible.
+4. Désactivez `feedback_wake`. Créez un nouvel avis avec `wake_on_answer: true` et répondez. Vérifiez que l’avis est disponible sans réveil.
+
+Consignez les résultats et les écarts dans les preuves internes. Le mainteneur valide cette recette avant tout passage en production.

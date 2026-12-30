@@ -17,10 +17,11 @@ import (
 // a protobuf Struct like the real Host.
 type fakeHost struct {
 	pluginsdk.UnimplementedHostData
-	mu     sync.Mutex
-	state  map[string]map[string]any
-	config map[string]any
-	d      *fakeData
+	mu          sync.Mutex
+	state       map[string]map[string]any
+	config      map[string]any
+	d           *fakeData
+	sendMessage fakeMessageSender
 	// setStateErr makes SetState fail for the given key.
 	setStateErr map[string]error
 	// getStateFailures makes GetState fail that many times for the given key.
@@ -126,6 +127,24 @@ func (h *fakeHost) setPending(items ...pluginsdk.Interaction) {
 }
 
 func (h *fakeHost) Tasks() pluginsdk.TaskReader { return &fakeTasks{d: h.data()} }
+
+type fakeMessageSender func(context.Context, string, string, string) (*pluginsdk.MessageDispatch, error)
+
+type fakeMessages struct {
+	pluginsdk.MessageReader
+	send fakeMessageSender
+}
+
+func (m fakeMessages) Send(ctx context.Context, taskID, sessionID, text string) (*pluginsdk.MessageDispatch, error) {
+	return m.send(ctx, taskID, sessionID, text)
+}
+
+func (h *fakeHost) Messages() pluginsdk.MessageReader {
+	if h.sendMessage == nil {
+		return h.UnimplementedHostData.Messages()
+	}
+	return fakeMessages{MessageReader: h.UnimplementedHostData.Messages(), send: h.sendMessage}
+}
 
 func (h *fakeHost) Workspaces() pluginsdk.WorkspaceReader { return &fakeWorkspaces{d: h.data()} }
 

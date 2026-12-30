@@ -22,6 +22,7 @@ type config struct {
 	AlertFailed       bool
 	AlertReview       bool
 	AlertColumnMoves  bool
+	FeedbackWake      bool
 	// QuietHours is nil when quiet hours are off.
 	QuietHours *quietHours
 	// AlertWorkflows are lowercased workflow names; empty means all.
@@ -38,6 +39,7 @@ func loadConfig(raw map[string]any) (config, error) {
 		AlertFailed:       configBool(raw, "alert_failed", true),
 		AlertReview:       configBool(raw, "alert_review", false),
 		AlertColumnMoves:  configBool(raw, "alert_column_moves", false),
+		FeedbackWake:      configBool(raw, "feedback_wake", false),
 	}
 
 	ids, err := parseUserIDs(configString(raw, "allowed_user_ids"))

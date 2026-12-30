@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.5.0]
+
+- Réveil facultatif de la session demandeuse à la première réponse valide à un avis Telegram. Le réglage `feedback_wake` et le paramètre `wake_on_answer` sont désactivés par défaut.
+- Le droit `api_write: messages` permet d’envoyer un rappel fixe invitant à relire l’avis dans Kandev. Les tâches restent en lecture seule.
+
 ## [0.4.0] - 2026-12-23
 
 - `/projet` présente en lecture seule les tâches par colonne, les tâches pilotes repérées et les demandes et avis consultatifs en attente. Les boutons ouvrent Kandev.

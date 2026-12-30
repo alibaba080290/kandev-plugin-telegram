@@ -70,6 +70,9 @@ type feedbackRecord struct {
 	Digest        string           `json:"digest"`
 	Answer        *feedbackAnswer  `json:"answer,omitempty"`
 	Ack           map[string]any   `json:"ack,omitempty"`
+	WakeOnAnswer  bool             `json:"wake_on_answer,omitempty"`
+	Wake          string           `json:"wake,omitempty"`
+	WakeCode      string           `json:"wake_code,omitempty"`
 }
 
 type feedbackAnswer struct {
@@ -331,6 +334,7 @@ type feedbackArgs struct {
 	question     string
 	options      []string
 	freeText     bool
+	wakeOnAnswer bool
 	hours        int
 	key          string
 	recipientKey string
@@ -340,10 +344,10 @@ type feedbackArgs struct {
 func parseFeedbackArgs(raw map[string]any, allowed []int64) (feedbackArgs, string) {
 	const usage = "Use question (1 to 1000 plain-text characters), a valid idempotency_key, " +
 		"two to six distinct options of 1 to 40 characters and/or allow_free_text, " +
-		"an optional allowed recipient and expires_in_hours (1 to 168)."
+		"an optional allowed recipient, expires_in_hours (1 to 168) and a boolean wake_on_answer."
 	for k := range raw {
 		switch k {
-		case "question", "options", "allow_free_text", "idempotency_key", "recipient", "expires_in_hours":
+		case "question", "options", "allow_free_text", "wake_on_answer", "idempotency_key", "recipient", "expires_in_hours":
 		default:
 			return feedbackArgs{}, usage
 		}
@@ -363,6 +367,13 @@ func parseFeedbackArgs(raw map[string]any, allowed []int64) (feedbackArgs, strin
 			return feedbackArgs{}, usage
 		}
 		args.freeText = flag
+	}
+	if v, present := raw["wake_on_answer"]; present {
+		flag, ok := v.(bool)
+		if !ok {
+			return feedbackArgs{}, usage
+		}
+		args.wakeOnAnswer = flag
 	}
 	if v, present := raw["expires_in_hours"]; present {
 		n, ok := v.(float64)
@@ -434,7 +445,12 @@ func (b *bot) requestFeedback(ctx context.Context, c pluginsdk.AgentToolContext,
 		return feedbackStateError()
 	}
 	key := feedbackIdemKey(c.WorkspaceID, c.TaskID, args.recipientKey, args.key)
-	body, _ := json.Marshal([]any{args.question, args.options, args.freeText, args.hours, args.recipientKey})
+	fields := []any{args.question, args.options, args.freeText, args.hours, args.recipientKey}
+	if args.wakeOnAnswer {
+		// Keep the pre-0.5.0 digest for the default to preserve existing keys.
+		fields = append(fields, true)
+	}
+	body, _ := json.Marshal(fields)
 	digest := sha256Hex(string(body))
 	old, found, err := b.host.GetState(ctx, notifyStateScope, c.WorkspaceID, key)
 	if err != nil {
@@ -468,6 +484,7 @@ func (b *bot) requestFeedback(ctx context.Context, c pluginsdk.AgentToolContext,
 		return feedbackStateError()
 	}
 	rec.Question, rec.AllowFreeText, rec.Recipients, rec.Digest = args.question, args.freeText, args.recipients, digest
+	rec.WakeOnAnswer = args.wakeOnAnswer
 	for _, label := range args.options {
 		var token string
 		for range 10 {

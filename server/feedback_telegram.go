@@ -153,8 +153,14 @@ func feedbackResponseRejection(rec *feedbackRecord, now time.Time) string {
 func (b *bot) saveFeedbackAnswer(ctx context.Context, idx feedbackIndex, rec *feedbackRecord, answer feedbackAnswer) bool {
 	answer.ReceivedAt, answer.Untrusted = b.clock.Now().UTC(), true
 	rec.Answer, rec.State, rec.TerminalAt = &answer, "answered", answer.ReceivedAt
+	reserved := b.reserveFeedbackWake(rec)
 	if err := b.updateFeedback(ctx, idx, rec); err != nil {
 		return false
+	}
+	if reserved {
+		b.wakeFeedbackAsync(ctx, rec)
+	} else if rec.Wake == "skipped" {
+		logFeedbackWake(rec.ID, rec.Wake, rec.WakeCode)
 	}
 	_, _ = b.prepareFeedbackIndex(ctx, false)
 	return true
