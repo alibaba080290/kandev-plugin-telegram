@@ -129,24 +129,33 @@ func (b *bot) reviewInHumanStep(ctx context.Context, taskID, workflowID string, 
 		return false
 	}
 	entry := steps.entry(taskID)
-	stepID := entry.StepID
-	if entry.WorkflowID != "" {
-		workflowID = entry.WorkflowID
-	}
+	stepID, _ := payload["workflow_step_id"].(string)
+	disagrees := stepID != "" && entry.StepID != "" && stepID != entry.StepID
 	if stepID == "" {
-		stepID, _ = payload["workflow_step_id"].(string)
+		stepID = entry.StepID
+		if entry.WorkflowID != "" {
+			workflowID = entry.WorkflowID
+		}
+	}
+	if disagrees || stepID == "" || workflowID == "" {
+		// The journal and the event can each lag a column change. When
+		// they disagree, prefer the host's current column and workflow.
+		task, err := b.host.Tasks().Get(ctx, taskID)
+		if err == nil && task != nil {
+			if disagrees && task.WorkflowStepID != "" {
+				stepID, workflowID = task.WorkflowStepID, task.WorkflowID
+			} else {
+				if stepID == "" {
+					stepID = task.WorkflowStepID
+				}
+				if workflowID == "" {
+					workflowID = task.WorkflowID
+				}
+			}
+		}
 	}
 	if stepID == "" || workflowID == "" {
-		task, err := b.host.Tasks().Get(ctx, taskID)
-		if err != nil || task == nil {
-			return false
-		}
-		if stepID == "" {
-			stepID = task.WorkflowStepID
-		}
-		if workflowID == "" {
-			workflowID = task.WorkflowID
-		}
+		return false
 	}
 	names, err := b.stepNames(ctx, workflowID, "", true)
 	return err == nil && b.cfg.isHumanStep(names[stepID])

@@ -516,6 +516,30 @@ func TestSmokeSim_HumanStepReviewDedup(t *testing.T) {
 	require.NotContains(t, text, "Changement de colonne")
 }
 
+func TestSmokeSim_HumanStepReviewOutOfOrder(t *testing.T) {
+	s := newHumanSmokeSim(t)
+	s.bot.cfg.AlertReview = true
+	s.humanEvent(eventTaskUpdated, taskEvent("task-1", "validation", "REVIEW", "t2"))
+	s.bot.flushAlerts(t.Context())
+	require.Len(t, s.api.messages(), 1)
+	require.Contains(t, s.lastMessage().Text, "Intervention requise")
+
+	s.host.data().tasks[0].WorkflowStepID = "agent"
+	s.host.data().tasks[0].State = "REVIEW"
+	review := stateChanged("task-1", "IN_PROGRESS", "REVIEW", "t3")
+	review["workflow_step_id"], review["workflow_id"] = "agent", "wf-1"
+	s.humanEvent(eventTaskStateChanged, review)
+	s.bot.flushAlerts(t.Context())
+	require.Len(t, s.api.messages(), 2, "one review delivered before the column update")
+	require.Contains(t, s.lastMessage().Text, "En attente de revue")
+	require.Equal(t, testBase+"/t/task-1", s.lastMessage().ReplyMarkup.InlineKeyboard[0][0].URL)
+
+	s.humanEvent(eventTaskUpdated, taskEvent("task-1", "agent", "REVIEW", "t3"))
+	s.humanEvent(eventTaskStateChanged, review)
+	s.bot.flushAlerts(t.Context())
+	require.Len(t, s.api.messages(), 2)
+}
+
 func TestSmokeSim_HumanStepColumnMovesOff(t *testing.T) {
 	s := newHumanSmokeSim(t)
 	s.humanEvent(eventTaskMoved, moved("task-1", "agent", "ci", "tr-1"))

@@ -179,6 +179,104 @@ func TestHumanStepAlert_ReviewWithMissingColumnObservation(t *testing.T) {
 	}
 }
 
+func TestHumanStepAlert_ReviewAfterLeavingHumanStep(t *testing.T) {
+	for _, hostKnowsTask := range []bool{true, false} {
+		name := "task not found"
+		if hostKnowsTask {
+			name = "host confirms agent column"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			b, host, tg := newHumanAlertBot(t)
+			const taskID = "task-out-of-order"
+			columnEvent(t, b, eventTaskCreated, taskEvent(taskID, "agent", "TODO", "t1"))
+			columnEvent(t, b, eventTaskUpdated, taskEvent(taskID, "validation", "REVIEW", "t2"))
+			b.flushAlerts(ctx)
+			require.Len(t, tg.sentMessages(), 1)
+
+			if hostKnowsTask {
+				host.addTask(pluginsdk.Task{ID: taskID, WorkflowID: "wf-1", WorkflowStepID: "agent"})
+			}
+			review := stateChanged(taskID, "IN_PROGRESS", "REVIEW", "t3")
+			review["workflow_step_id"], review["workflow_id"] = "agent", "wf-1"
+			_, ok, err := b.taskAlertFromEvent(ctx, review)
+			require.NoError(t, err)
+			require.True(t, ok, "REVIEW must be queued after leaving the human column")
+			queue := queuedAlerts(t, b)
+			require.Len(t, queue, 1)
+			require.Equal(t, alertReview, queue[0].Kind)
+		})
+	}
+}
+
+func TestHumanStepAlert_ReviewPayloadInHumanStep(t *testing.T) {
+	for _, journalStep := range []string{"agent", "no journal"} {
+		t.Run(journalStep, func(t *testing.T) {
+			b, host, _ := newHumanAlertBot(t)
+			const taskID = "task-entering-human"
+			if journalStep == "agent" {
+				columnEvent(t, b, eventTaskCreated, taskEvent(taskID, journalStep, "TODO", "t1"))
+			}
+			host.addTask(pluginsdk.Task{ID: taskID, WorkflowID: "wf-1", WorkflowStepID: "validation"})
+			review := stateChanged(taskID, "IN_PROGRESS", "REVIEW", "t2")
+			review["workflow_step_id"], review["workflow_id"] = "validation", "wf-1"
+			_, ok, err := b.taskAlertFromEvent(t.Context(), review)
+			require.NoError(t, err)
+			require.False(t, ok)
+			require.Empty(t, queuedAlerts(t, b))
+		})
+	}
+}
+
+func TestHumanStepAlert_StaleReviewPayloadAfterHumanStepEntry(t *testing.T) {
+	b, host, tg := newHumanAlertBot(t)
+	const taskID = "task-entered-human"
+	columnEvent(t, b, eventTaskCreated, taskEvent(taskID, "agent", "TODO", "t1"))
+	columnEvent(t, b, eventTaskUpdated, taskEvent(taskID, "validation", "REVIEW", "t3"))
+	host.addTask(pluginsdk.Task{ID: taskID, WorkflowID: "wf-1", WorkflowStepID: "validation"})
+
+	review := stateChanged(taskID, "IN_PROGRESS", "REVIEW", "t2")
+	review["workflow_step_id"], review["workflow_id"] = "agent", "wf-1"
+	_, ok, err := b.taskAlertFromEvent(t.Context(), review)
+	require.NoError(t, err)
+	require.False(t, ok)
+	queue := queuedAlerts(t, b)
+	require.Len(t, queue, 1)
+	require.Equal(t, alertHuman, queue[0].Kind)
+	b.flushAlerts(t.Context())
+	require.Len(t, tg.sentMessages(), 1)
+}
+
+func TestHumanStepAlert_ReviewPayloadWithoutWorkflow(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		journalName string
+		taskExists  bool
+		wantReview  bool
+	}{
+		{name: "use host workflow", journalName: "Test & Review", taskExists: true},
+		{name: "task not found", journalName: "Validation humaine", wantReview: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b, host, _ := newHumanAlertBot(t)
+			const taskID = "task-without-workflow"
+			host.data().steps["wf-old"] = []pluginsdk.WorkflowStep{{ID: "validation", Name: tc.journalName}}
+			created := taskEvent(taskID, "validation", "TODO", "t1")
+			created["workflow_id"] = "wf-old"
+			columnEvent(t, b, eventTaskCreated, created)
+			if tc.taskExists {
+				host.addTask(pluginsdk.Task{ID: taskID, WorkflowID: "wf-1", WorkflowStepID: "validation"})
+			}
+
+			review := stateChanged(taskID, "IN_PROGRESS", "REVIEW", "t2")
+			review["workflow_step_id"] = "validation"
+			_, ok, err := b.taskAlertFromEvent(t.Context(), review)
+			require.NoError(t, err)
+			require.Equal(t, tc.wantReview, ok)
+		})
+	}
+}
+
 func TestHumanStepAlert_PreservesPartiallySettledReview(t *testing.T) {
 	for _, persisted := range []bool{false, true} {
 		b, _, _ := newHumanAlertBot(t, 42, 43)
