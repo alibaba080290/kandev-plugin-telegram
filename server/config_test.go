@@ -141,3 +141,23 @@ func TestConfig_IsAllowed(t *testing.T) {
 	require.False(t, cfg.isAllowed(43))
 	require.False(t, config{}.isAllowed(42), "an empty allowlist answers nobody")
 }
+
+func TestLoadConfig_HumanSteps(t *testing.T) {
+	cfg, err := loadConfig(nil)
+	require.NoError(t, err)
+	require.True(t, cfg.AlertHumanSteps)
+	require.True(t, cfg.AlertInteractions)
+	require.False(t, cfg.AlertColumnMoves)
+	require.Equal(t, []string{"Validation humaine", "Validation de fusion", "Validation produit", "Bloqué"}, cfg.HumanSteps)
+	require.True(t, cfg.isHumanStep("  VALIDATION\t humaine "))
+	require.True(t, cfg.isHumanStep("BLOQUÉ"))
+	require.False(t, cfg.isHumanStep("Bloque"))
+
+	cfg, err = loadConfig(map[string]any{"alert_human_steps": false, "human_steps": ", À   décider , "})
+	require.NoError(t, err)
+	require.False(t, cfg.AlertHumanSteps)
+	require.Equal(t, []string{"À décider"}, cfg.HumanSteps)
+	require.True(t, cfg.isHumanStep("à décider"))
+	require.False(t, cfg.isHumanStep("Validation humaine"))
+	require.Equal(t, parseHumanSteps(""), parseHumanSteps(", ,"))
+}

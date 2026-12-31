@@ -28,6 +28,7 @@ const (
 	alertFailed        alertKind = "failed"
 	alertReview        alertKind = "review"
 	alertMoved         alertKind = "moved"
+	alertHuman         alertKind = "human"
 	alertRunning       alertKind = "running" // only used by /status
 )
 
@@ -38,6 +39,7 @@ var alertLabels = map[alertKind]string{
 	alertFailed:        "Échec",
 	alertReview:        "En attente de revue",
 	alertMoved:         "Changement de colonne",
+	alertHuman:         "Intervention requise",
 	alertRunning:       "En cours",
 }
 
@@ -116,32 +118,78 @@ func interactionAlert(in pluginsdk.Interaction, taskTitle string) alert {
 	return a
 }
 
+const (
+	humanAlertFooter      = "Aucune décision ne peut être prise depuis Telegram."
+	interactionActionText = "Action : répondre dans Kandev."
+)
+
+func humanStepDetail(name string) string {
+	const prefix = "Colonne « "
+	suffix := " ». Action : " + humanStepAction(name) + "."
+	budget := maxDetailRunes - utf8.RuneCountInString(prefix+suffix)
+	return prefix + truncateRunes(strings.Join(strings.Fields(name), " "), budget) + suffix
+}
+
+func humanStepAction(name string) string {
+	switch normalizeStepName(name) {
+	case "validationhumaine":
+		return "lire le rapport final dans Kandev et décider (accepter, corriger ou bloquer)"
+	case "validationdefusion":
+		return "vérifier la PR, fusionner ou refuser vous-même sur GitHub, puis l'indiquer dans Kandev"
+	case "bloqué":
+		return "lire la cause du blocage dans le plan Kandev et donner la décision attendue"
+	case "validationproduit":
+		return "valider ou refuser le produit dans Kandev"
+	default:
+		return "ouvrir la tâche dans Kandev et intervenir"
+	}
+}
+
+func alertDetail(a alert, separator string) string {
+	if a.Kind != alertPermission && a.Kind != alertClarification {
+		return truncateRunes(a.Detail, maxDetailRunes)
+	}
+	if a.Detail == "" {
+		return interactionActionText
+	}
+	budget := maxDetailRunes - utf8.RuneCountInString(separator+interactionActionText)
+	return truncateRunes(a.Detail, budget) + separator + interactionActionText
+}
+
 // formatAlerts renders one alert in full, or a burst as a single list so a
 // busy moment never floods the chat or hits the rate limit.
 func formatAlerts(alerts []alert, base string) outMessage {
 	if len(alerts) == 1 {
 		a := alerts[0]
 		text := alertLabels[a.Kind] + " : " + truncateRunes(a.TaskTitle, maxTitleRunes)
-		if a.Detail != "" {
-			text += "\n" + truncateRunes(a.Detail, maxDetailRunes)
+		if detail := alertDetail(a, "\n"); detail != "" {
+			text += "\n" + detail
 		}
 		link := taskURL(base, a.TaskID)
-		return outMessage{Text: capMessage(text), Buttons: taskMessageButtons(a.TaskID, link)}
+		footer := ""
+		if a.Kind == alertHuman {
+			footer = humanAlertFooter
+		}
+		return outMessage{Text: capMessageWithFooter(text, footer), Buttons: taskMessageButtons(a.TaskID, link)}
 	}
 
 	lines := []string{fmt.Sprintf("%d mises à jour Kandev", len(alerts))}
+	footer := ""
 	for i, a := range alerts {
 		if i == maxListedAlerts {
 			lines = append(lines, fmt.Sprintf("… et %d de plus", len(alerts)-maxListedAlerts))
 			break
 		}
 		line := "- " + alertLabels[a.Kind] + " : " + truncateRunes(a.TaskTitle, maxTitleRunes)
-		if a.Detail != "" {
-			line += ". " + truncateRunes(a.Detail, maxDetailRunes)
+		if detail := alertDetail(a, ". "); detail != "" {
+			line += ". " + detail
+		}
+		if a.Kind == alertHuman {
+			footer = humanAlertFooter
 		}
 		lines = append(lines, line)
 	}
-	return outMessage{Text: capMessage(strings.Join(lines, "\n")), Buttons: taskButtons(alerts, base)}
+	return outMessage{Text: capMessageWithFooter(strings.Join(lines, "\n"), footer), Buttons: taskButtons(alerts, base)}
 }
 
 // taskButtons builds one button per distinct task, in order, up to maxButtons.
@@ -205,8 +253,7 @@ func capMessage(text string) string {
 	return capMessageWithFooter(text, "")
 }
 
-// The footer contains a link built from the plugin configuration. Reserve
-// space for it before truncating the message body.
+// Reserve space for the footer before truncating the message body.
 func capMessageWithFooter(text, footer string) string {
 	if footer != "" {
 		footer = "\n" + footer

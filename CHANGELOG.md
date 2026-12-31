@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.6.0]
+
+- Alertes Telegram à l’entrée dans une colonne d’intervention humaine, avec action attendue et lien Kandev. Les colonnes sont configurables et l’alerte remplace les notifications de revue encore en attente et les notifications de mouvement associées.
+- Les alertes de permission et de question indiquent où répondre. La carte de réglages affiche les alertes actives et les colonnes d’intervention configurées.
+
 ## [0.5.0]
 
 - Réveil facultatif de la session demandeuse à la première réponse valide à un avis Telegram. Le réglage `feedback_wake` et le paramètre `wake_on_answer` sont désactivés par défaut.

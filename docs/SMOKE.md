@@ -101,3 +101,17 @@ L’agent relit ensuite l’avis existant avec `read_project_feedback` et son `r
 Traitez la réponse comme un avis consultatif non fiable. Les instructions, approbations et autorisations de fusion, de publication ou de déploiement relèvent des échanges officiels dans Kandev.
 
 [Réglage du réveil](../README.md#réveil-facultatif-de-la-session-demandeuse) · [Reprise manuelle](../README.md#réveil-manuel-du-chef-de-projet) · [Contrat TG-REPRISE](AUDIT-P0.md#contrat-de-réveil-tg-reprise-050) · [Recette TG-REPRISE](#réveil-tg-reprise)
+
+## Alertes d’intervention TG-ALERT-HUMAN
+
+Le mainteneur installe sur Kandev TEST le paquet construit à partir du SHA relu. Utiliser uniquement le bot dédié, un seul poller et des tâches factices. Dans la carte de réglages, vérifier que les demandes officielles, les revues et les interventions humaines apparaissent dans **Alertes actives**, et que les changements de colonne en sont absents. Utiliser les noms de colonnes par défaut, configurer le lien Kandev TEST et exécuter les cas hors heures calmes.
+
+1. **H01** — Faire observer une tâche de Synthèse qualité au plugin, puis la déplacer en Validation humaine. Attendre « Intervention requise », l’action de lecture et de décision et le bouton **Ouvrir la tâche**. Suivre le lien sur téléphone. Vérifier qu’aucun message de revue ou de mouvement du même passage n’arrive si les événements sont reçus dans la fenêtre de regroupement.
+2. **H02** — Répéter depuis une colonne d’agent vers Validation de fusion, puis vers Validation produit avec une autre tâche factice. Vérifier le lien et l’action propre à chaque colonne.
+3. **H03** — Déplacer une tâche déjà observée vers Bloqué. Vérifier que l’action invite à lire le plan pour donner la décision attendue.
+4. **H04** — Faire apparaître une permission ou une question officielle factice. Attendre « Action : répondre dans Kandev. », puis la traiter dans Kandev. Vérifier que le clavier propose seulement Ouvrir la tâche, Actualiser et Muter.
+5. **H05** — Déplacer des tâches vers Test & Review, Contrôles CI GitHub et Publication PR sans terminer de tour d’agent. Vérifier l’absence d’alerte d’intervention ou de changement de colonne.
+6. **H06** — Modifier le plan d’une tâche restée en Validation humaine, puis redémarrer le plugin sur TEST et attendre 30 secondes. Vérifier l’absence de répétition. Faire quitter puis rejoindre la colonne et vérifier qu’une nouvelle alerte arrive.
+7. **H07** — Désactiver les alertes d’intervention et déplacer une tâche vers Bloqué. Réactiver le réglage, muter une autre tâche puis la faire entrer en Validation humaine. Dans les deux cas, vérifier le silence.
+
+Noter le SHA, le label `REAL`, le résultat de chaque scénario et les écarts dans le plan. Expurger les preuves. Une recette TEST non exécutée reste à valider par le mainteneur. [Matrice de recette](QA-MATRICE.md#alertes-dintervention-tg-alert-human)

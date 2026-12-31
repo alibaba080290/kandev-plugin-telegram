@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"strconv"
+	"strings"
 
 	"github.com/kandev/kandev/pkg/pluginsdk"
 )
@@ -148,8 +149,11 @@ func (l taskAlertLog) seen(taskID, marker string) bool {
 
 func (l taskAlertLog) add(taskID, marker string) taskAlertLog {
 	next := make(taskAlertLog, 0, len(l)+1)
+	human := strings.HasPrefix(marker, humanAlertMarkerPrefix)
 	for _, e := range l {
-		if e.TaskID != taskID {
+		// A lifecycle alert must not erase the intervention receipt if
+		// recording the column failed and the event will be redelivered.
+		if e.TaskID != taskID || strings.HasPrefix(e.Marker, humanAlertMarkerPrefix) != human {
 			next = append(next, e)
 		}
 	}

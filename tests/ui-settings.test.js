@@ -197,3 +197,20 @@ test("the mounted card fetches the status once", async () => {
   assert.match(textOf(tree), /Chargement de l’état du bot/);
   assert.deepEqual(calls, [{ path: "/webhooks/status", method: "GET" }]);
 });
+
+test("the card lists the enabled alerts and configured human steps", async () => {
+  const { mod } = await loadPlugin();
+  const data = {
+    configured: true,
+    alerts: {
+      interactions: true, completed: false, failed: false, review: true,
+      column_moves: false, human_steps: true, human_step_names: ["Validation humaine", "Bloqué"],
+    },
+  };
+  const host = makeHost().host;
+  const render = () => textOf(mod.renderStatusCard(host, { phase: "ready", data }, noop));
+  assert.match(render(), /Alertes actives : demandes officielles, revues, interventions humaines \(Validation humaine, Bloqué\)/);
+  assert.doesNotMatch(render(), /changements de colonne/);
+  data.alerts = {};
+  assert.match(render(), /Alertes actives : aucune/);
+});

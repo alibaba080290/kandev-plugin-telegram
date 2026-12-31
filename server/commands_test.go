@@ -41,7 +41,7 @@ func TestHelpMentionsProjetAndWakeUp(t *testing.T) {
 	for _, input := range []string{"/aide", "/help", "Bonjour"} {
 		t.Run(input, func(t *testing.T) {
 			text := projectReply(t, b, tg, input).Text
-			for _, fragment := range []string{"/projet", "/task", "Réveil du chef de projet", "tâche pilote", "session", "dans Kandev", "ne vaut pas autorisation"} {
+			for _, fragment := range []string{"/projet", "/task", "Réveil du chef de projet", "tâche pilote", "session", "dans Kandev", "ne vaut pas autorisation", "Les alertes d’intervention"} {
 				require.Contains(t, text, fragment)
 			}
 			require.LessOrEqual(t, messageUnits(text), 4096)

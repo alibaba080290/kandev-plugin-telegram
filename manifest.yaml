@@ -2,7 +2,7 @@
 # Makefile BIN and the id passed to window.registerKandevPlugin in ui/bundle.js.
 id: "kandev-plugin-telegram"
 api_version: 1
-version: "0.5.0"
+version: "0.6.0"
 display_name: "Telegram"
 description: "Consultez les tâches Kandev dans Telegram et recevez des alertes configurables. Les agents peuvent envoyer un message et recueillir des avis consultatifs."
 author: "scottof"
@@ -248,6 +248,15 @@ config_schema:
       type: boolean
       title: "Alerter quand une tâche change de colonne"
       default: false
+    alert_human_steps:
+      type: boolean
+      title: "Alerter quand une intervention humaine est requise (validation, fusion, blocage)"
+      default: true
+    human_steps:
+      type: string
+      title: "Colonnes d’intervention humaine"
+      description: "Noms séparés par des virgules. Par défaut : Validation humaine, Validation de fusion, Validation produit, Bloqué."
+      default: "Validation humaine, Validation de fusion, Validation produit, Bloqué"
     feedback_wake:
       type: boolean
       title: "Autoriser le réveil de l’agent après un avis consultatif"

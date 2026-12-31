@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -313,4 +314,22 @@ func TestSetHost_UnauthorizedTokenGoesIdleWithoutRetrying(t *testing.T) {
 
 	err = p.OnEvent(context.Background(), &pluginsdk.Event{EventType: "task.state_changed"})
 	require.NoError(t, err, "events are not redelivered to a bot that will not start")
+}
+
+func TestWebhookStatus_AlertSettings(t *testing.T) {
+	host := newFakeHost()
+	host.config = validConfig()
+	host.config["alert_review"] = true
+	host.config["human_steps"] = "Validation humaine, À décider"
+	p := &telegramPlugin{}
+	p.UnimplementedPlugin.SetHost(host)
+	status, body := webhook(t, p, "status", "GET")
+	require.Equal(t, int32(200), status)
+	require.Equal(t, map[string]any{
+		"interactions": true, "completed": true, "failed": true, "review": true,
+		"column_moves": false, "human_steps": true, "human_step_names": []any{"Validation humaine", "À décider"},
+	}, body["alerts"])
+	require.NotContains(t, body, "bot_token")
+	require.NotContains(t, body, "allowed_user_ids")
+	require.NotContains(t, fmt.Sprint(body), testToken)
 }
